@@ -453,7 +453,10 @@ class App:
         for item in frames:
             key = datetime.fromtimestamp(item['time'], self.zone).strftime('%Y-%m-%d/%H%z')
             hours.setdefault(key, []).append(item)
-        records = [self.build_hour(name, key, items) for key, items in sorted(hours.items())]
+        # Offset-qualified names keep repeated hours separate, but their text
+        # order is not chronological in every timezone.
+        ordered_hours = sorted(hours.items(), key=lambda group: min(item['time'] for item in group[1]))
+        records = [self.build_hour(name, key, items) for key, items in ordered_hours]
         # A corrupted JPEG may have been quarantined while building the sections.
         actual_sources = sorted([item for record in records for item in record['sources']], key=lambda x: (x['time'], x['path']))
         source_signature = digest(actual_sources)
@@ -514,11 +517,14 @@ class App:
         cutoff = self.now() - retention * 3600
         for manifest_path in sorted((self.work(name) / 'days').glob('*/manifest.json')):
             record = read_json(manifest_path)
-            if record.get('last_capture', self.now()) > cutoff or record.get('cleanup') == 'complete':
+            if record.get('last_capture', self.now()) > cutoff:
                 continue
             if not record['outputs']['all']['path'].endswith('/Daily/' + record['date'] + '.mp4'):
                 continue
             try:
+                if record.get('cleanup') == 'complete':
+                    self.remove_retired_hour_cache(name, record['date'])
+                    continue
                 for output in record['outputs'].values():
                     p = Path(output['path'])
                     if not p.is_file() or p.stat().st_size != output['size']:
@@ -548,13 +554,23 @@ class App:
                 record['source_count'] = record.get('source_count', len(record['sources']))
                 record['sources'] = []  # Keep the audit digest/count, not millions of retired source entries.
                 atomic_json(manifest_path, record)
-                shutil.rmtree(self.work(name) / 'hours' / record['date'], ignore_errors=True)
+                self.remove_retired_hour_cache(name, record['date'])
                 folder = self.camera_dir(name) / 'Source Images' / record['date']
                 if folder.is_dir() and not any(folder.iterdir()):
                     folder.rmdir()
                 self.say(f'Removed {removed} {name} source images for {record["date"]} after {retention:g}-hour retention and successful movie verification.')
             except Exception as exc:
                 self.fail(f'Could not finish source cleanup for {name} {record["date"]}: {exc}; will retry.')
+
+    def remove_retired_hour_cache(self, name, day):
+        # A durable source-retirement marker must not suppress retries when a
+        # crash or a filesystem error interrupts this separate cache deletion.
+        cache = self.work(name) / 'hours' / day
+        if cache.is_symlink():
+            raise RuntimeError('Refusing to remove a symbolic-link hourly cache: ' + str(cache))
+        if cache.exists():
+            shutil.rmtree(cache)
+            self.say('Removed retired hourly cache ' + str(cache.relative_to(self.root)) + '.')
 
     def cleanup_sampled_caches(self, name, today):
         """Retire sampled pieces only after their completed period is verified."""
@@ -572,10 +588,15 @@ class App:
             for period, group in groups.items():
                 if period >= present:
                     continue
+                # Keep every sampled input until the whole period is immutable.
+                # Otherwise a late capture for a younger day could invalidate an
+                # archive whose older input pieces have already been deleted.
+                if not all(record.get('cleanup') == 'complete'
+                           and record.get('last_capture', self.now()) <= self.now() - retention * 3600
+                           for _, record in group):
+                    continue
                 eligible = [(path, record) for path, record in group
-                            if record.get('cleanup') == 'complete'
-                            and record.get('last_capture', self.now()) <= self.now() - retention * 3600
-                            and not record['outputs'][variant].get('cache_retired')]
+                            if not record['outputs'][variant].get('cache_retired')]
                 if not eligible:
                     continue
                 target = self.camera_dir(name) / kind / ((('Week of ' + period) if kind == 'Weekly' else period) + '.mp4')

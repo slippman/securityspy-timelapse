@@ -324,6 +324,70 @@ class Tests(unittest.TestCase):
         self.assertEqual(latest['last_success'], first['last_success'])
         self.assertFalse(latest['running'])
 
+    def test_hour_cache_cleanup_retries_after_deletion_failure(self):
+        self.image(day='2026-12-01'); self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-01']
+        self.app.build_day('Camera One', '2026-12-01', frames, '2026-12-10')
+        hours = self.app.work('Camera One') / 'hours/2026-12-01'
+        with patch('securityspy_timelapse.timelapse.shutil.rmtree', side_effect=PermissionError('simulated cache deletion failure')):
+            self.app.cleanup('Camera One', '2026-12-10')
+        self.assertEqual(read_json(self.app.day_manifest('Camera One', '2026-12-01'))['cleanup'], 'complete')
+        self.assertTrue(hours.exists())
+        self.assertTrue(any('simulated cache deletion failure' in error for error in self.app.errors))
+        self.app.cleanup('Camera One', '2026-12-10')
+        self.assertFalse(hours.exists())
+        self.assertTrue((self.app.camera_dir('Camera One') / 'Daily/2026-12-01.mp4').exists())
+
+    def test_hour_cache_cleanup_retries_after_interruption(self):
+        self.image(day='2026-12-01'); self.app.collect(); self.app.render()
+        path = self.app.day_manifest('Camera One', '2026-12-01')
+        self.assertEqual(read_json(path)['cleanup'], 'complete')
+        hours = self.app.work('Camera One') / 'hours/2026-12-01'
+        hours.mkdir(parents=True)
+        (hours / 'leftover.mp4').write_bytes(b'working cache')
+        self.app.cleanup('Camera One', '2026-12-10')
+        self.assertFalse(hours.exists())
+
+    def test_positive_offset_repeated_hour_is_assembled_chronologically(self):
+        self.cfg['timezone'] = 'Europe/Berlin'
+        self.app = FakeApp(self.cfg)
+        self.app.now = lambda: self.clock
+        self.image(day='2026-10-25', hour=2, minute=10)
+        late = self.image(day='2026-10-25', hour=2, minute=20)
+        second_fold = datetime(2026, 10, 25, 2, 20, tzinfo=self.app.zone, fold=1).timestamp()
+        os.utime(late, (second_fold, second_fold))
+        self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-10-25']
+        with patch.object(self.app, 'build_hour', wraps=self.app.build_hour) as build_hour:
+            self.app.build_day('Camera One', '2026-10-25', frames, '2026-10-26')
+        self.assertEqual([call.args[1] for call in build_hour.call_args_list],
+                         ['2026-10-25/02+0200', '2026-10-25/02+0100'])
+
+    def test_period_caches_wait_for_all_days_to_retire_before_deletion(self):
+        self.cfg['source_retention_hours'] = 48
+        self.clock = datetime(2026, 12, 1, 12, tzinfo=self.app.zone).timestamp()
+        self.image(day='2026-11-28'); self.image(day='2026-11-30')
+        self.app.render()
+        older_path = self.app.day_manifest('Camera One', '2026-11-28')
+        older = read_json(older_path)
+        monthly_piece = Path(older['outputs']['five-minute']['path'])
+        self.assertEqual(older['cleanup'], 'complete')
+        self.assertTrue(monthly_piece.exists())
+        self.assertFalse(older['outputs']['five-minute'].get('cache_retired', False))
+        # This capture is late but within its day's recovery window.
+        self.image(day='2026-11-30', minute=5)
+        self.image(day='2026-12-01')
+        self.clock += 120
+        self.app.render()
+        self.assertFalse(self.app.errors)
+        self.assertTrue((self.app.camera_dir('Camera One') / 'This Month.mp4').exists())
+        self.assertTrue(monthly_piece.exists())
+        self.clock += 48 * 3600
+        self.app.render()
+        self.assertFalse(self.app.errors)
+        self.assertFalse(monthly_piece.exists())
+        self.assertTrue(read_json(older_path)['outputs']['five-minute']['cache_retired'])
+
     def test_seven_day_cleanup_requires_verified_outputs(self):
         self.image(day='2026-12-01', thumbnail=True)
         self.app.collect(); self.app.render()

@@ -151,11 +151,11 @@ Application logs contain one-line events with local timestamps. Movie events inc
 
 With the example 48-hour retention setting, source JPEGs, matching thumbnails, and hourly caches become eligible for cleanup once the newest capture in a completed day is at least 48 hours old. Cleanup handles whole days, so individual captures normally remain for 48–72 hours, or longer if verification fails.
 
-Small sampled daily pieces remain until their week or month has ended and the corresponding archived movie passes verification. Then those pieces are removed. Small recovery manifests remain. **Finished Daily, Weekly, and Monthly movies are never automatically deleted.** Monitor free space and remove archives separately when appropriate.
+Small sampled daily pieces remain until their week or month has ended, every recorded day in that period has completed source retirement, and the corresponding archived movie passes verification. Then those pieces are removed. Small recovery manifests remain. **Finished Daily, Weekly, and Monthly movies are never automatically deleted.** Monitor free space and remove archives separately when appropriate.
 
 Before deleting source images, the script checks movie existence and recorded size, fully decodes the daily outputs with FFmpeg, and compares the decoded frame count with the expected count. Before removing sampled caches, it also checks that the archived movie matches the expected daily build signatures and fully decodes that movie. Verification uses CPU and disk bandwidth; its time is included in the camera render duration. It checks file integrity and frame counts, not visual content or camera coverage.
 
-An interrupted source cleanup resumes from a saved pending transaction. Changed sources, missing movies, decode errors, or frame-count mismatches preserve remaining recovery files and report a problem. Late captures for already retired days go to `Late Recovery`; conflicting or damaged images are preserved in `Quarantine`. Neither folder expires automatically.
+An interrupted source cleanup resumes from a saved pending transaction. Hourly cache deletion is retried even after source retirement has completed; deletion failures are reported. Changed sources, missing movies, decode errors, or frame-count mismatches preserve remaining recovery files and report a problem. Late captures for already retired days go to `Late Recovery`; conflicting or damaged images are preserved in `Quarantine`. Neither folder expires automatically.
 
 ## Troubleshooting
 
