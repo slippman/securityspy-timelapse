@@ -1,0 +1,23 @@
+{
+  "volume_path": "/Volumes/Media",
+  "volume_uuid": null,
+  "source_root": "/Volumes/Media/SecuritySpy",
+  "output_root": "/Volumes/Media/SecuritySpy/Timelapse",
+  "timezone": "UTC",
+  "cameras": {
+    "Camera One": "Camera One - HD",
+    "Camera Two": "Camera Two - HD"
+  },
+  "ffmpeg": "ffmpeg",
+  "fps": 30,
+  "crf": 24,
+  "preset": "medium",
+  "threads": 2,
+  "width": 2688,
+  "height": 1520,
+  "minimum_age_seconds": 30,
+  "stability_seconds": 2,
+  "source_retention_hours": 48,
+  "render_budget_seconds": 3300,
+  "launchagent_label_prefix": "local.securityspy-timelapse"
+}

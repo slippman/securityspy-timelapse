@@ -1,0 +1,26 @@
+__pycache__/
+*.pyc
+state/
+logs/
+
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Installation details and generated footage never belong in Git.
+config.json
+config.local*.json
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+*.mp4
+*.mov
+*.m4v
+*.jpg
+*.jpeg
+*.png
+*.thm
+.work/

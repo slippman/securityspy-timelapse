@@ -1,0 +1,435 @@
+import copy
+from datetime import datetime, timedelta
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from securityspy_timelapse.timelapse import App, atomic_json, read_json, capture_time, choose_frames, digest, identity
+
+
+class FakeApp(App):
+    encodes = 0
+    break_encoding = False
+    def encode(self, frames, destination):
+        if self.break_encoding:
+            raise RuntimeError('simulated encoder failure')
+        self.encodes += 1
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(json.dumps({'frames': len(frames)}))
+    def quarantine_bad(self, frames):
+        return []
+    def verify(self, path, expected, full=False):
+        if json.loads(path.read_text())['frames'] != expected:
+            raise RuntimeError('simulated corrupt movie')
+    def assemble(self, parts, destination, fingerprint):
+        expected = sum(p['frames'] for p in parts)
+        if not expected:
+            return None
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        value = {'fingerprint': fingerprint, 'frames': expected, 'path': str(destination), 'updated': self.now()}
+        destination.write_text(json.dumps({'frames': expected}))
+        value['size'] = destination.stat().st_size
+        atomic_json(destination.with_name('.' + destination.name + '.manifest.json'), value)
+        return value
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name)
+        self.source = base / 'Security Spy'
+        self.source.mkdir()
+        self.cfg = {
+            'volume_path': str(base), 'volume_uuid': None,
+            'source_root': str(self.source), 'output_root': str(self.source / 'Timelapse'),
+            'state_directory': str(base / 'state'), 'timezone': 'America/New_York',
+            'cameras': {'Camera One': 'Camera One - HD', 'Camera Two': 'Camera Two - HD'},
+            'ffmpeg': '/usr/local/bin/ffmpeg', 'fps': 30, 'crf': 24, 'preset': 'medium',
+            'threads': 1, 'width': 320, 'height': 240, 'minimum_age_seconds': 30,
+            'stability_seconds': 0, 'source_retention_days': 7, 'render_budget_seconds': 120,
+        }
+        for folder in self.cfg['cameras'].values():
+            (self.source / folder).mkdir()
+        self.app = FakeApp(self.cfg)
+        self.clock = datetime(2026, 12, 10, 12, tzinfo=self.app.zone).timestamp()
+        self.app.now = lambda: self.clock
+
+    def image(self, name='Camera One', day='2026-12-10', hour=10, minute=0, second=0, content=b'jpeg', thumbnail=False):
+        dt = datetime.fromisoformat(day).replace(hour=hour, minute=minute, second=second, tzinfo=self.app.zone)
+        folder = self.source / self.cfg['cameras'][name] / day
+        folder.mkdir(exist_ok=True)
+        filename = dt.strftime('%m-%d-%Y %I-%M-%S %p ') + self.cfg['cameras'][name] + '.jpg'
+        p = folder / filename
+        p.write_bytes(content)
+        os.utime(p, (dt.timestamp(), dt.timestamp()))
+        if thumbnail:
+            thumb = p.with_name('.' + p.name + '.thm')
+            thumb.write_bytes(b'thumbnail')
+            os.utime(thumb, (dt.timestamp(), dt.timestamp()))
+        return p
+
+    def test_collect_preserves_names_mtime_and_movies(self):
+        p = self.image(thumbnail=True)
+        stamp = p.stat().st_mtime_ns
+        movie = p.parent / 'motion.m4v'
+        movie.write_bytes(b'original')
+        index = p.parent / '.FF_Index'
+        index.write_bytes(b'index')
+        self.app.collect()
+        dest = self.app.camera_dir('Camera One') / 'Source Images/2026-12-10' / p.name
+        self.assertEqual(dest.stat().st_mtime_ns, stamp)
+        self.assertTrue(dest.with_name('.' + p.name + '.thm').exists())
+        self.assertFalse(p.exists())
+        self.assertEqual(movie.read_bytes(), b'original')
+        self.assertEqual(index.read_bytes(), b'index')
+
+    def test_recent_images_stay_at_source(self):
+        p = self.image()
+        os.utime(p, (self.clock, self.clock))
+        self.app.collect()
+        self.assertTrue(p.exists())
+
+    def test_changed_size_during_stability_check_stays(self):
+        p = self.image()
+        def mutate(_):
+            p.write_bytes(b'changed')
+        with patch('securityspy_timelapse.timelapse.time.sleep', mutate):
+            self.app.collect()
+        self.assertTrue(p.exists())
+
+    def test_dry_run_changes_nothing(self):
+        p = self.image()
+        self.app.dry_run = True
+        self.app.collect()
+        self.assertTrue(p.exists())
+        self.assertFalse(self.app.root.exists())
+        self.assertFalse(self.app.state.exists())
+
+    def test_duplicate_move_is_idempotent(self):
+        p = self.image()
+        self.app.collect()
+        self.image()
+        self.app.collect()
+        self.assertFalse(p.exists())
+        self.assertEqual(len(list(self.app.root.rglob('*.jpg'))), 1)
+
+    def test_different_collision_preserves_both(self):
+        self.image()
+        self.app.collect()
+        self.image(content=b'different')
+        self.app.collect()
+        self.assertEqual(len(list(self.app.root.rglob('*.jpg'))), 2)
+        self.assertTrue(self.app.errors)
+
+    def test_late_thumbnail_collected(self):
+        p = self.image()
+        self.app.collect()
+        thumb = p.with_name('.' + p.name + '.thm')
+        thumb.write_bytes(b'late')
+        os.utime(thumb, (self.clock - 60, self.clock - 60))
+        self.app.collect()
+        self.assertFalse(thumb.exists())
+        self.assertTrue(list(self.app.root.rglob('*.thm')))
+
+    def test_unmounted_drive_does_not_create_output(self):
+        self.cfg['volume_path'] = str(Path(self.temp.name) / 'missing')
+        app = FakeApp(self.cfg)
+        with self.assertRaises(RuntimeError):
+            app.collect()
+        self.assertFalse(app.root.exists())
+
+    def test_missing_frames_are_not_filled(self):
+        for second in [0, 5, 20, 55]:
+            self.image(second=second)
+        self.app.collect()
+        self.app.render()
+        manifest = read_json(self.app.day_manifest('Camera One', '2026-12-10'))
+        self.assertEqual(manifest['outputs']['all']['frames'], 4)
+        self.assertEqual(manifest['outputs']['minute']['frames'], 1)
+        self.assertTrue((self.app.camera_dir('Camera One') / 'Today.mp4').exists())
+
+    def test_unchanged_hours_not_reencoded_and_late_frames_update(self):
+        self.image()
+        self.app.collect(); self.app.render()
+        self.assertEqual(self.app.encodes, 3)
+        self.app.render()
+        self.assertEqual(self.app.encodes, 3)
+        self.image(second=5)
+        self.app.collect(); self.app.render()
+        self.assertEqual(self.app.encodes, 4)
+
+    def test_encoder_failure_preserves_published_preview_and_other_camera(self):
+        self.image(); self.app.collect(); self.app.render()
+        movie = self.app.camera_dir('Camera One') / 'Today.mp4'
+        original = movie.read_bytes()
+        self.image(second=5); self.app.collect()
+        self.app.break_encoding = True
+        self.app.render()
+        self.assertEqual(movie.read_bytes(), original)
+        self.assertTrue(self.app.errors)
+
+    def test_48_hour_retention_uses_newest_capture_in_day(self):
+        self.cfg['source_retention_hours'] = 48
+        self.image(day='2026-12-08', hour=13)
+        self.app.collect(); self.app.render()
+        path = self.app.day_manifest('Camera One', '2026-12-08')
+        self.assertIsNone(read_json(path)['cleanup'])
+        self.clock += 3601
+        self.app.render()
+        self.assertEqual(read_json(path)['cleanup'], 'complete')
+        self.assertFalse((self.app.work('Camera One') / 'hours/2026-12-08').exists())
+        # This week and month still need these small pieces.
+        for variant in ('minute', 'five-minute'):
+            self.assertTrue(Path(read_json(path)['outputs'][variant]['path']).exists())
+
+    def test_closed_period_caches_are_deleted_and_next_render_reuses_archive(self):
+        self.cfg['source_retention_hours'] = 48
+        self.image(day='2026-11-28')
+        self.app.collect(); self.app.render()
+        manifest_path = self.app.day_manifest('Camera One', '2026-11-28')
+        record = read_json(manifest_path)
+        for variant in ('minute', 'five-minute'):
+            self.assertTrue(record['outputs'][variant]['cache_retired'])
+            self.assertFalse(Path(record['outputs'][variant]['path']).exists())
+        self.assertFalse(self.app.errors)
+        self.app.render()
+        self.assertFalse(self.app.errors)
+        camera = self.app.camera_dir('Camera One')
+        self.assertTrue((camera / 'Daily/2026-11-28.mp4').exists())
+        self.assertTrue((camera / 'Monthly/2026-11.mp4').exists())
+        self.assertTrue((camera / 'Weekly/Week of 2026-11-23.mp4').exists())
+
+    def test_changed_archive_preserves_sampled_caches(self):
+        self.image(day='2026-11-28'); self.app.collect(); self.app.render()
+        # Restore cache retirement eligibility without changing raw retention.
+        manifest_path = self.app.day_manifest('Camera One', '2026-11-28')
+        record = read_json(manifest_path)
+        # Fake rendering already retired it; restore a representative cache.
+        output = record['outputs']['minute']
+        output.pop('cache_retired', None)
+        Path(output['path']).write_text(json.dumps({'frames': output['frames']}))
+        atomic_json(manifest_path, record)
+        archive = self.app.camera_dir('Camera One') / 'Weekly/Week of 2026-11-23.mp4'
+        archive.write_text('changed')
+        with self.assertRaises(RuntimeError):
+            self.app.cleanup_sampled_caches('Camera One', '2026-12-10')
+        self.assertTrue(Path(output['path']).exists())
+
+    def test_missing_archive_after_retirement_stops_rollup(self):
+        self.image(day='2026-11-28'); self.app.collect(); self.app.render()
+        archive = self.app.camera_dir('Camera One') / 'Monthly/2026-11.mp4'
+        archive.unlink()
+        with self.assertRaises(RuntimeError):
+            self.app.rollups('Camera One', '2026-12-10')
+        self.assertTrue((self.app.camera_dir('Camera One') / 'Daily/2026-11-28.mp4').exists())
+
+    def test_interrupted_retired_cache_deletion_is_finished(self):
+        self.image(day='2026-11-28'); self.app.collect(); self.app.render()
+        manifest = read_json(self.app.day_manifest('Camera One', '2026-11-28'))
+        cache = Path(manifest['outputs']['minute']['path'])
+        # Simulate a stop after the retirement marker was saved but before unlink.
+        cache.write_text('leftover working file')
+        self.app.cleanup_sampled_caches('Camera One', '2026-12-10')
+        self.assertFalse(cache.exists())
+        self.assertFalse(self.app.errors)
+
+    def test_camera_timings_record_success_and_keep_it_after_failure(self):
+        self.image(); self.app.collect(); self.app.render()
+        path = self.app.state / 'camera-renders.json'
+        first = read_json(path)['Camera One']
+        self.assertTrue(first['successful'])
+        self.assertIn('last_success_duration_seconds', first)
+        self.image(second=5); self.app.collect()
+        self.app.break_encoding = True
+        self.clock += 60
+        self.app.render()
+        latest = read_json(path)['Camera One']
+        self.assertFalse(latest['successful'])
+        self.assertEqual(latest['last_success'], first['last_success'])
+        self.assertFalse(latest['running'])
+
+    def test_seven_day_cleanup_requires_verified_outputs(self):
+        self.image(day='2026-12-01', thumbnail=True)
+        self.app.collect(); self.app.render()
+        manifest = read_json(self.app.day_manifest('Camera One', '2026-12-01'))
+        self.assertEqual(manifest['cleanup'], 'complete')
+        self.assertFalse(list((self.app.camera_dir('Camera One') / 'Source Images').glob('2026-12-01/*.jpg')))
+        self.assertTrue((self.app.camera_dir('Camera One') / 'Daily/2026-12-01.mp4').exists())
+        self.assertTrue((self.app.camera_dir('Camera One') / 'Weekly/Week of 2026-11-30.mp4').exists())
+
+    def test_cleanup_missing_movie_preserves_raw(self):
+        self.image(day='2026-12-01'); self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-01']
+        self.app.build_day('Camera One', '2026-12-01', frames, '2026-12-10')
+        manifest = read_json(self.app.day_manifest('Camera One', '2026-12-01'))
+        Path(manifest['outputs']['minute']['path']).unlink()
+        self.app.cleanup('Camera One', '2026-12-10')
+        self.assertTrue((self.app.root / frames[0]['path']).exists())
+
+    def test_pending_cleanup_resumes_without_rebuilding_partial_day(self):
+        self.image(day='2026-12-01'); self.image(day='2026-12-01', second=5)
+        self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-01']
+        self.app.build_day('Camera One', '2026-12-01', frames, '2026-12-10')
+        path = self.app.day_manifest('Camera One', '2026-12-01')
+        manifest = read_json(path); manifest['cleanup'] = 'pending'; atomic_json(path, manifest)
+        (self.app.root / frames[0]['path']).unlink()
+        self.app.cleanup('Camera One', '2026-12-10')
+        self.assertEqual(read_json(path)['cleanup'], 'complete')
+        self.assertEqual(read_json(path)['outputs']['all']['frames'], 2)
+
+    def test_source_changes_prevent_cleanup(self):
+        self.image(day='2026-12-01'); self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-01']
+        self.app.build_day('Camera One', '2026-12-01', frames, '2026-12-10')
+        (self.app.root / frames[0]['path']).write_bytes(b'changed')
+        self.app.cleanup('Camera One', '2026-12-10')
+        self.assertTrue((self.app.root / frames[0]['path']).exists())
+
+    def test_retired_day_late_images_go_to_recovery(self):
+        self.image(day='2026-12-01'); self.app.collect(); self.app.render()
+        self.image(day='2026-12-01', second=10); self.app.collect()
+        self.assertTrue(list((self.app.camera_dir('Camera One') / 'Source Images/Late Recovery').rglob('*.jpg')))
+        self.assertEqual(read_json(self.app.day_manifest('Camera One', '2026-12-01'))['outputs']['all']['frames'], 1)
+
+    def test_sampling_uses_wall_clock_buckets_not_frame_numbers(self):
+        frames = [{'time': n} for n in [5, 10, 60, 61, 300, 601]]
+        self.assertEqual([x['time'] for x in choose_frames(frames, 60)], [5, 60, 300, 601])
+        self.assertEqual([x['time'] for x in choose_frames(frames, 300)], [5, 300, 601])
+
+    def test_dst_fold_uses_original_mtime(self):
+        p = Path(self.temp.name) / '11-01-2026 01-30-00 AM Camera One - HD.jpg'
+        p.write_bytes(b'x')
+        for fold in [0, 1]:
+            expected = datetime(2026, 11, 1, 1, 30, tzinfo=self.app.zone, fold=fold).timestamp()
+            os.utime(p, (expected, expected))
+            self.assertEqual(capture_time(p, self.app.zone), expected)
+
+    def test_month_and_week_boundaries_have_dated_rollups(self):
+        self.image(day='2026-11-30'); self.image(day='2026-12-01')
+        self.app.collect(); self.app.render()
+        camera = self.app.camera_dir('Camera One')
+        self.assertTrue((camera / 'Monthly/2026-11.mp4').exists())
+        self.assertTrue((camera / 'Weekly/Week of 2026-11-30.mp4').exists())
+        self.assertTrue((camera / 'This Month.mp4').exists())
+
+    def test_pending_cleanup_render_does_not_move_remaining_sources(self):
+        self.image(day='2026-12-01'); self.image(day='2026-12-01', second=5)
+        self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-01']
+        self.app.build_day('Camera One', '2026-12-01', frames, '2026-12-10')
+        path = self.app.day_manifest('Camera One', '2026-12-01')
+        manifest = read_json(path); manifest['cleanup'] = 'pending'; atomic_json(path, manifest)
+        (self.app.root / frames[0]['path']).unlink()
+        self.app.render()
+        self.assertEqual(read_json(path)['cleanup'], 'complete')
+        self.assertFalse((self.app.camera_dir('Camera One') / 'Source Images/Late Recovery').exists())
+
+    def test_broken_saved_day_cannot_remove_footage_from_rollups(self):
+        self.image(day='2026-12-08'); self.image(day='2026-12-09')
+        self.app.collect(); self.app.render()
+        preview = self.app.camera_dir('Camera One') / 'This Week.mp4'
+        original = preview.read_bytes()
+        manifest = read_json(self.app.day_manifest('Camera One', '2026-12-08'))
+        Path(manifest['outputs']['minute']['path']).unlink()
+        with self.assertRaises(RuntimeError):
+            self.app.rollups('Camera One', '2026-12-10')
+        self.assertEqual(preview.read_bytes(), original)
+
+    def test_interrupted_build_cleanup_never_follows_source_symlinks(self):
+        source = self.image()
+        build = self.app.work('Camera One') / '.build-test'
+        build.mkdir(parents=True)
+        (build / 'frame.jpg').symlink_to(source)
+        self.app.remove_interrupted_builds()
+        self.assertFalse(build.exists())
+        self.assertTrue(source.exists())
+
+    def test_missing_one_camera_still_collects_other_camera(self):
+        self.image(name='Camera Two')
+        (self.source / 'Camera One - HD').rmdir()
+        self.app.collect()
+        self.assertTrue(list((self.app.camera_dir('Camera Two') / 'Source Images').rglob('*.jpg')))
+        self.assertTrue(self.app.errors)
+
+    def test_lock_rejects_overlapping_manual_run(self):
+        other = FakeApp(self.cfg)
+        with self.app.lock('collect') as first:
+            self.assertTrue(first)
+            with other.lock('collect') as second:
+                self.assertFalse(second)
+
+    def test_corrupt_same_size_output_prevents_cleanup(self):
+        self.image(day='2026-12-01'); self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-01']
+        self.app.build_day('Camera One', '2026-12-01', frames, '2026-12-10')
+        manifest = read_json(self.app.day_manifest('Camera One', '2026-12-01'))
+        movie = Path(manifest['outputs']['all']['path'])
+        movie.write_bytes(movie.read_bytes().replace(b'1', b'2'))
+        self.app.cleanup('Camera One', '2026-12-10')
+        self.assertTrue((self.app.root / frames[0]['path']).exists())
+
+    def test_relocation_rewrites_cached_paths_without_touching_movies(self):
+        import securityspy_timelapse.manage as manage
+        from types import SimpleNamespace
+        self.app.root.mkdir()
+        old = '/old/volume/Timelapse'
+        manifest = self.app.root / '.work/example.json'
+        atomic_json(manifest, {'path': old + '/Camera One/Today.mp4', 'sources': [{'path': 'Camera One/Source Images/photo.jpg'}]})
+        movie = self.app.root / 'untouched.mp4'
+        movie.write_bytes(b'original-movie')
+        config = Path(self.temp.name) / 'config.json'
+        atomic_json(config, self.cfg)
+        with patch.object(sys, 'argv', ['manage.py', 'relocate', '--config', str(config), '--from-root', old]), patch.object(manage, 'command', return_value=SimpleNamespace(returncode=1)):
+            manage.main()
+        self.assertEqual(read_json(manifest)['path'], str(self.app.root) + '/Camera One/Today.mp4')
+        self.assertEqual(read_json(manifest)['sources'][0]['path'], 'Camera One/Source Images/photo.jpg')
+        self.assertEqual(movie.read_bytes(), b'original-movie')
+
+    def test_retry_reuses_sections_completed_before_timeout(self):
+        self.image(); self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-10']
+        original = self.app.encode
+        def fail_summary(items, target):
+            if target.name == 'minute.mp4':
+                raise TimeoutError('simulated processing limit')
+            original(items, target)
+        with patch.object(self.app, 'encode', side_effect=fail_summary):
+            with self.assertRaises(TimeoutError):
+                self.app.build_hour('Camera One', '2026-12-10/10-0700', frames)
+        self.assertEqual(self.app.encodes, 1)
+        self.app.build_hour('Camera One', '2026-12-10/10-0700', frames)
+        self.assertEqual(self.app.encodes, 3)
+
+    def test_real_ffmpeg_encode_concat_and_bad_image(self):
+        if not Path(self.cfg['ffmpeg']).exists():
+            self.skipTest('FFmpeg unavailable')
+        jpeg = Path(self.temp.name) / 'fixture.jpg'
+        subprocess.run([self.cfg['ffmpeg'], '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240', '-frames:v', '1', str(jpeg)], check=True)
+        self.cfg['cameras'] = {'Camera One': 'Camera One - HD'}
+        app = App(self.cfg); app.now = lambda: self.clock
+        p = self.image(content=jpeg.read_bytes())
+        self.image(second=5, content=b'broken-jpeg')
+        self.image(second=10, content=jpeg.read_bytes())
+        self.image(hour=11, content=jpeg.read_bytes())
+        app.collect(); app.render()
+        manifest = read_json(app.day_manifest('Camera One', '2026-12-10'))
+        self.assertEqual(manifest['outputs']['all']['frames'], 3)
+        self.assertTrue(list((app.camera_dir('Camera One') / 'Source Images/Quarantine').rglob('*.jpg')))
+        app.verify(app.camera_dir('Camera One') / 'Today.mp4', 3, full=True)
+        previous = (app.camera_dir('Camera One') / 'Today.mp4').read_bytes()
+        with patch.object(app, 'run_ffmpeg', side_effect=RuntimeError('simulated disk/encoder failure')):
+            with self.assertRaises(RuntimeError):
+                app.assemble([manifest['outputs']['all']], app.camera_dir('Camera One') / 'Today.mp4', 'different')
+        self.assertEqual((app.camera_dir('Camera One') / 'Today.mp4').read_bytes(), previous)
+
+
+if __name__ == '__main__':
+    unittest.main()

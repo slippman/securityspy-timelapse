@@ -1,0 +1,17 @@
+[project]
+name = "securityspy-timelapse"
+version = "0.1.0"
+description = "Collect SecuritySpy images and build recoverable time-lapse movies."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+ss-timelapse = "securityspy_timelapse.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["securityspy_timelapse"]
