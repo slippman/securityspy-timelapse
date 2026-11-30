@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -51,7 +52,7 @@ class Tests(unittest.TestCase):
             'source_root': str(self.source), 'output_root': str(self.source / 'Timelapse'),
             'state_directory': str(base / 'state'), 'timezone': 'America/New_York',
             'cameras': {'Camera One': 'Camera One - HD', 'Camera Two': 'Camera Two - HD'},
-            'ffmpeg': '/usr/local/bin/ffmpeg', 'fps': 30, 'crf': 24, 'preset': 'medium',
+            'ffmpeg': shutil.which('ffmpeg') or 'ffmpeg', 'fps': 30, 'crf': 24, 'preset': 'medium',
             'threads': 1, 'width': 320, 'height': 240, 'minimum_age_seconds': 30,
             'stability_seconds': 0, 'source_retention_days': 7, 'render_budget_seconds': 120,
         }
@@ -409,7 +410,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.app.encodes, 3)
 
     def test_real_ffmpeg_encode_concat_and_bad_image(self):
-        if not Path(self.cfg['ffmpeg']).exists():
+        if shutil.which(self.cfg['ffmpeg']) is None:
             self.skipTest('FFmpeg unavailable')
         jpeg = Path(self.temp.name) / 'fixture.jpg'
         subprocess.run([self.cfg['ffmpeg'], '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240', '-frames:v', '1', str(jpeg)], check=True)

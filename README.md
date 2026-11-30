@@ -1,97 +1,118 @@
-# SecuritySpy time-lapses
+# SecuritySpy Timelapse
 
-## Update Today now
+Turn SecuritySpy JPEG captures into daily, weekly, and monthly time-lapse movies. Keep motion recordings in their original format, organize source images automatically, and rebuild only the video sections that changed.
 
-To update `Today.mp4` with the latest completed images, run these commands from the **securityspy-timelapse project folder**:
+## Quick start
+
+Requires macOS, Python 3.9 or later, uv, FFmpeg with `libx265`, and SecuritySpy configured to capture JPEG images. The examples assume you are working from the project folder with its environment activated.
 
 ```sh
-ss-timelapse collect
-ss-timelapse render
+git clone https://github.com/slippman/securityspy-timelapse.git
+cd securityspy-timelapse
+uv sync --locked
+source .venv/bin/activate
+cp config.example.json config.json
 ```
 
-Wait for processing to finish, then reopen `Today.mp4`. If a job says it is already running, wait for it to finish and try again.
+Edit `config.json` before continuing:
 
-Move captured images into their own subfolders every 15 minutes and build time-lapse movies from them. Motion recordings keep their original format. Original JPEG names and camera timestamps are preserved.
+- Set `volume_path`, `source_root`, and `output_root` to your storage locations. Source images and output must be on the same filesystem.
+- Map each output camera name to its SecuritySpy capture folder in `cameras`.
+- Set `timezone` to the camera's local timezone and `width`/`height` to the JPEG dimensions. All cameras in one configuration must use the same dimensions.
+- Set `ffmpeg` to the installed executable. Use an absolute path for scheduled jobs; `command -v ffmpeg` shows its location.
 
-Movies, source images, and the operating guide are in **the configured Timelapse output folder**. Read `OPERATOR_README.md` for schedules, retention, disabling jobs, recovery, and relocation. Edit `config.json` to change storage locations, camera mappings, or encoding settings.
+Preview collection, then build your first movies:
 
-Requires uv and FFmpeg with libx265. The Python version is pinned in `.python-version`, and `uv sync` creates the project environment. LaunchAgents use that environment directly.
+```sh
+ss-timelapse collect --dry-run
+ss-timelapse collect
+ss-timelapse render
+ss-timelapse status
+```
 
-## Environment setup
+Open the camera folders under `output_root` to find `Today.mp4`, `This Week.mp4`, and `This Month.mp4`. Collection **moves** finished JPEGs and their matching thumbnails out of the original capture folders. Rendering also removes eligible recovery files after verification; the example configuration retains source images for at least 48 hours. Review [retention](OPERATOR_README.md#retention-and-verification) before enabling automation.
 
-Copy `config.example.json` to `config.json` and edit the storage paths, camera folder mappings, timezone, and capture resolution before running any jobs. The example values are placeholders. Keep `config.json` local; Git ignores it. `volume_uuid` can be set to the expected macOS volume UUID to prevent writing to the wrong drive.
+To schedule collection every 15 minutes and start movie builds hourly at :05:
 
-Run `uv sync --locked` once from the project folder to create or update `.venv`. If you use Oh My Zsh, its optional `uv-env` plugin can activate the environment when you enter the project folder and deactivate it when you leave. Otherwise, prefix commands with `uv run --locked`.
+```sh
+ss-timelapse manage install
+ss-timelapse manage enable
+ss-timelapse manage status
+```
 
-If your terminal was open before the plugin was enabled, run `source ~/.zshrc` once, then leave and re-enter the project folder. New terminals load it automatically.
+Both jobs also run when loaded and at login. They run in your logged-in user session. See the [operating guide](OPERATOR_README.md) for configuration, schedules, storage, and recovery.
 
-| Command | Description |
+## Features
+
+- Daily movies using every available capture, weekly movies sampled once per minute, and monthly movies sampled once per five minutes.
+- Stable preview filenames that update in place, plus dated archives for completed days, weeks, and months.
+- Cached video sections, atomic movie replacement, interrupted-job recovery, and verification before source cleanup.
+- Per-camera render times, movie sizes, update ages, free space, and terminal colors that disappear when output is redirected.
+- Local processing with no built-in upload or telemetry service.
+
+## Requirements and input format
+
+| Requirement | Details |
 | --- | --- |
-| `uv sync --locked` | Create or update the environment using `uv.lock`. |
-| `ss-timelapse --help` | Verify the command is available and show its options. |
-| `uv run --locked ss-timelapse status` | Run in the project environment without activating it first. |
+| Platform | macOS; scheduled jobs use LaunchAgents. |
+| Python | 3.9 or later. uv uses the version pinned in `.python-version`. |
+| FFmpeg | An executable with the `libx265` encoder. |
+| Captures | SecuritySpy JPEG image capture, normally one image every five seconds. |
+| Storage | Source and output on the same filesystem, with space for movies and temporary recovery copies. |
 
-The scheduled jobs use the same `.venv` directly, so they do not depend on an interactive shell.
+The collector expects SecuritySpy's dated folder structure and capture-time filenames:
 
-## When movies update
+```text
+<source_root>/
+└── Camera One - HD/
+    └── 2026-01-15/
+        ├── 01-15-2026 10-00-00 AM Camera One - HD.jpg
+        └── .01-15-2026 10-00-00 AM Camera One - HD.jpg.thm
+```
 
-**A new movie build starts every hour at five minutes past the hour.** The script processes Camera One first, then Camera Two. Each camera's movies are replaced as soon as that camera finishes, so they update at different times.
+Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into the images are preserved; the tool does not add a timestamp overlay. Motion movies are left in their source folders.
 
-For example, Camera One might finish at 11:15 while Camera Two is still processing. Until Camera Two finishes, its previous movies remain available and will show an older update time. The "last successful run" time changes only after both cameras finish successfully.
+## Movies and update timing
 
-| Movie | Update schedule | What it shows |
+| Movie | Frames included | Availability |
 | --- | --- | --- |
-| `Today.mp4` | Hourly; processing starts at :05 | Images captured so far today. |
-| `This Week.mp4` | Hourly; processing starts at :05 | This week's images, sampled once per minute. The week starts Monday. |
-| `This Month.mp4` | Hourly; processing starts at :05 | This month's images, sampled once per five minutes. |
+| `Today.mp4` | All available captures today | Updated after each camera's build. |
+| `This Week.mp4` | First available capture per minute | Current week, starting Monday. |
+| `This Month.mp4` | First available capture per five minutes | Current calendar month. |
+| `Daily/YYYY-MM-DD.mp4` | All available captures that day | After the day ends. |
+| `Weekly/Week of YYYY-MM-DD.mp4` | Once-per-minute captures | After the week ends. |
+| `Monthly/YYYY-MM.mp4` | Once-per-five-minute captures | After the month ends. |
 
-For example, the 11:05 run starts building a new Today movie. Open Today.mp4 after that run finishes to see the update.
+The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. The hourly schedule starts processing; it does not guarantee publication at :05. Missing capture periods are skipped.
 
-If a camera stops capturing images, its movies stay the same. The date and time printed on the pictures show when they were taken. Run `ss-timelapse manage status` to see when each movie was last updated.
+To update Today immediately, run `ss-timelapse collect` followed by `ss-timelapse render`, wait for completion, then reopen the movie.
 
-Dated movies are saved in Daily, Weekly, and Monthly after the day, week, or month ends, during the next successful build. Finished movies are kept until you remove them.
-
-## Recovery storage
-
-Source JPEGs and hourly video pieces are removed after the newest image in a completed day is 48 hours old, once the saved movies pass verification. Because cleanup handles whole days, individual images can stay for about 48–72 hours. Failed verification keeps the recovery copies.
-
-The small sampled pieces needed for the current week and month stay until those periods end and their finished movies pass verification. They are then deleted. Tiny recovery manifests and finished Daily, Weekly, and Monthly movies remain.
-
-## Command reference
-
-Run commands from the project folder after its uv environment activates.
-
-### Status
-
-Status uses color in Terminal and plain text in redirected output. Set `NO_COLOR=1` to turn color off. Each camera table shows movie sizes, how long ago each movie was updated, and its final assembly time (joining and checking the movie). The job summary shows the full successful run time, including image encoding. Each camera also shows its own last successful render duration and finish time. Older timings appear when available in the log; otherwise they show `—` until the next build.
+## Commands
 
 | Command | Description |
 | --- | --- |
-| `ss-timelapse manage status` | Show LaunchAgent state, job progress, movie sizes, and free space. |
+| `ss-timelapse collect` | Move stable captures into per-camera source-image folders. |
+| `ss-timelapse render` | Build changed movies and clean up eligible recovery files. |
+| `ss-timelapse status` | Show job progress, camera render times, movie sizes, and free space. |
+| `ss-timelapse manage status` | Show status including scheduled-job state. |
+| `ss-timelapse manage install` | Write LaunchAgent definitions and the output-folder operating guide. |
+| `ss-timelapse manage enable` | Load and enable scheduled jobs. |
+| `ss-timelapse manage disable` | Unload and persistently disable scheduled jobs. |
+| `ss-timelapse manage guide` | Refresh the output-folder operating guide. |
 
-### Scheduled jobs
+`collect` and `render` accept `--dry-run`. All actions accept `--config <file>` after the action, for example `ss-timelapse manage status --config config.json`. Without activation, prefix a command with `uv run --locked`.
 
-| Command | Description |
-| --- | --- |
-| `ss-timelapse manage enable` | Enable and load both jobs; resume their schedules. |
-| `ss-timelapse manage disable` | Disable and unload both jobs; keep them disabled after login. |
-| `ss-timelapse manage install` | Install LaunchAgent definitions and refresh the operating guide. |
-| `ss-timelapse manage guide` | Refresh the Timelapse README from the source operating guide. |
+## Documentation
 
-### Preview and test
+- [Operating guide](OPERATOR_README.md): configuration reference, scheduling, retention, recovery, and relocation.
+- [Contributing](CONTRIBUTING.md): development workflow, tests, and pull requests.
+- [Security policy](SECURITY.md): private vulnerability reports and handling sensitive data.
+- [Issues](https://github.com/slippman/securityspy-timelapse/issues): bug reports and feature requests. Remove private details before posting.
 
-| Command | Description |
-| --- | --- |
-| `ss-timelapse collect --dry-run` | Preview image collection without moving files. |
-| `ss-timelapse render --dry-run` | List available image groups without creating movies. |
-| `python -m unittest discover -s tests -v` | Run the automated test suite. |
+## Contributing
 
-## Recovery and retained data
+Bug reports, documentation improvements, and focused pull requests are welcome. Use synthetic camera names and sample data, keep installation configuration out of Git, and run the tests before submitting. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The jobs have independent nonblocking locks. Collection uses the filesystem as its recoverable journal: images moved before a crash are discovered by the next renderer. Identical duplicate sources can complete an interrupted move; conflicting data is preserved in Quarantine. Manifests cache source identities and encoding settings. Movies are published only after verification.
+## License
 
-Keep hidden `.work` when relocating storage. Its manifests support safe image cleanup, and its sampled daily sections support rollups. Finished dated movies are never automatically deleted. 48-hour source cleanup records a pending transaction before deletion, so an interruption cannot trigger a rebuild from partially deleted images.
-
-Missing captures are skipped, not duplicated. All dates use the configured timezone, including daylight-saving changes. Camera-native timecode shows the original capture time.
-
-All processing is local. Footage, images, and logs are not uploaded.
+[MIT](LICENSE). FFmpeg, its codecs, and SecuritySpy are separate products with their own licenses.
