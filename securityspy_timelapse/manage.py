@@ -55,7 +55,7 @@ def run(args, parser):
         for job in ('collect', 'render'):
             label = label_prefix + '.' + job
             target = agents / (label + '.plist')
-            calendar = [{'Minute': minute} for minute in (0, 15, 30, 45)] if job == 'collect' else {'Minute': 5}
+            calendar = [{'Minute': minute} for minute in range(0, 60, 2)] if job == 'collect' else {'Minute': 5}
             value = {
                 'Label': label,
                 'ProgramArguments': [str(runtime), job, '--config', str(config_path)],

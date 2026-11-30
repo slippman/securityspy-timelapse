@@ -150,15 +150,27 @@ class App:
         self.say(str(message))
 
     @contextlib.contextmanager
-    def lock(self, command):
+    def lock(self, command, wait_seconds=0):
         self.state.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + wait_seconds
+        announced_wait = False
         with (self.state / (command + '.lock')).open('a') as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                self.say(command.capitalize() + ' is already running; this invocation was skipped.')
-                yield False
-                return
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if not wait_seconds:
+                        self.say(command.capitalize() + ' is already running; this invocation was skipped.')
+                        yield False
+                        return
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError(f'Timed out waiting for {command}; no new render was started.')
+                    if not announced_wait:
+                        self.say('Waiting for the active ' + command + ' job before continuing.')
+                        announced_wait = True
+                    time.sleep(min(0.25, remaining))
             try:
                 yield True
             finally:
@@ -609,6 +621,14 @@ class App:
                 self.say('Removed interrupted temporary build ' + str(path.relative_to(self.root)) + '; source images preserved.')
 
     def render(self):
+        # Collect once at the start, not per camera, so the preceding hour's
+        # stable final captures are available before either camera is encoded.
+        if self.dry_run:
+            self.say('Would collect available stable images before rendering.')
+            self.collect()
+        else:
+            with self.lock('collect', wait_seconds=120):
+                self.run_job('collect')
         self.mounted()
         if not self.dry_run:
             self.remove_interrupted_builds()
@@ -752,27 +772,32 @@ class App:
         with self.lock(command) as acquired:
             if not acquired:
                 return 0
-            started = self.now()
-            state_path = self.state / (command + '-status.json')
-            prior = read_json(state_path, {})
-            atomic_json(state_path, {**prior, 'started': started, 'running': True})
-            try:
-                self.mounted()
-                self.root.mkdir(exist_ok=True)
-                # Attach the on-drive log after the first successful mount/creation.
-                if not any(getattr(h, 'baseFilename', '') == str(self.root / 'timelapse.log') for h in self.log.handlers):
-                    handler = RotatingFileHandler(self.root / 'timelapse.log', maxBytes=10_000_000, backupCount=5)
-                    handler.setFormatter(logging.Formatter('%(message)s'))
-                    self.log.addHandler(handler)
-                getattr(self, command)()
-            except Exception as exc:
-                self.fail(f'{command.capitalize()} failed: {exc}; will retry on its next scheduled run.')
-            state = {'started': started, 'finished': self.now(), 'running': False, 'errors': self.errors,
-                     'last_success': self.now() if not self.errors else prior.get('last_success'),
-                     'last_success_duration_seconds': self.now() - started if not self.errors else prior.get('last_success_duration_seconds')}
-            atomic_json(state_path, state)
-            self.say(f'{command.capitalize()} finished in {self.now() - started:.1f} seconds with {len(self.errors)} reported problems.')
-        return bool(self.errors)
+            return self.run_job(command)
+
+    def run_job(self, command):
+        error_start = len(self.errors)
+        started = self.now()
+        state_path = self.state / (command + '-status.json')
+        prior = read_json(state_path, {})
+        atomic_json(state_path, {**prior, 'started': started, 'running': True})
+        try:
+            self.mounted()
+            self.root.mkdir(exist_ok=True)
+            # Attach the on-drive log after the first successful mount/creation.
+            if not any(getattr(h, 'baseFilename', '') == str(self.root / 'timelapse.log') for h in self.log.handlers):
+                handler = RotatingFileHandler(self.root / 'timelapse.log', maxBytes=10_000_000, backupCount=5)
+                handler.setFormatter(logging.Formatter('%(message)s'))
+                self.log.addHandler(handler)
+            getattr(self, command)()
+        except Exception as exc:
+            self.fail(f'{command.capitalize()} failed: {exc}; will retry on its next scheduled run.')
+        errors = self.errors[error_start:]
+        state = {'started': started, 'finished': self.now(), 'running': False, 'errors': errors,
+                 'last_success': self.now() if not errors else prior.get('last_success'),
+                 'last_success_duration_seconds': self.now() - started if not errors else prior.get('last_success_duration_seconds')}
+        atomic_json(state_path, state)
+        self.say(f'{command.capitalize()} finished in {self.now() - started:.1f} seconds with {len(errors)} reported problems.')
+        return bool(errors)
 
 
 def main():

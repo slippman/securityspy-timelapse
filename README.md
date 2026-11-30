@@ -32,7 +32,7 @@ ss-timelapse status
 
 Open the camera folders under `output_root` to find `Today.mp4`, `This Week.mp4`, and `This Month.mp4`. Collection **moves** finished JPEGs and their matching thumbnails out of the original capture folders. Rendering also removes eligible recovery files after verification; the example configuration retains source images for at least 48 hours. Review [retention](OPERATOR_README.md#retention-and-verification) before enabling automation.
 
-To schedule collection every 15 minutes and start movie builds hourly at :05:
+To schedule collection every two minutes and start movie builds hourly at :05:
 
 ```sh
 ss-timelapse manage install
@@ -85,14 +85,14 @@ Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into t
 
 The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. The hourly schedule starts processing; it does not guarantee publication at :05. Missing capture periods are skipped.
 
-To update Today immediately, run `ss-timelapse collect` followed by `ss-timelapse render`, wait for completion, then reopen the movie.
+Every render collects stable images before encoding. To update Today immediately, run `ss-timelapse render`, wait for completion, then reopen the movie.
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
 | `ss-timelapse collect` | Move stable captures into per-camera source-image folders. |
-| `ss-timelapse render` | Build changed movies and clean up eligible recovery files. |
+| `ss-timelapse render` | Collect stable images, build changed movies, and clean up eligible recovery files. |
 | `ss-timelapse status` | Show job progress, camera render times, movie sizes, and free space. |
 | `ss-timelapse manage status` | Show status including scheduled-job state. |
 | `ss-timelapse manage install` | Write LaunchAgent definitions and the output-folder operating guide. |

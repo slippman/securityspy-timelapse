@@ -5,11 +5,10 @@ This guide covers configuration, scheduled operation, storage management, and re
 ## Update Today now
 
 ```sh
-ss-timelapse collect
 ss-timelapse render
 ```
 
-Wait for the render to finish, then reopen `Today.mp4` in the appropriate camera folder under `output_root`. If another render already holds the job lock, the new invocation is skipped. Wait for that job to finish before retrying.
+Wait for the render to finish, then reopen `Today.mp4` in the appropriate camera folder under `output_root`. Rendering first collects the latest stable JPEGs, including the final captures from the previous hour. If collection is already running, the render waits up to two minutes to acquire its lock and then performs a fresh collection pass. A timeout stops the render and reports an error. If another render already holds the job lock, the new invocation is skipped. Wait for that job to finish before retrying.
 
 ## Configuration
 
@@ -72,7 +71,7 @@ ss-timelapse manage status
 
 | Job | Schedule | Default label |
 | --- | --- | --- |
-| Collection | :00, :15, :30, :45 | `local.securityspy-timelapse.collect` |
+| Collection | Every two minutes: :00, :02, …, :58 | `local.securityspy-timelapse.collect` |
 | Rendering | Hourly at :05 | `local.securityspy-timelapse.render` |
 
 Agent definitions are in `~/Library/LaunchAgents`. Jobs use the project `.venv/bin/ss-timelapse` directly, with Standard process type and Nice 10. The shell does not need to activate an environment for scheduled jobs. If macOS requests access to a removable volume, grant it to the process running the job.
@@ -163,7 +162,7 @@ An interrupted source cleanup resumes from a saved pending transaction. Changed 
 | Symptom | Check or action |
 | --- | --- |
 | No images collected | Check camera mappings, dated folder names, capture-time filename prefixes, file age, and volume access. Run `collect --dry-run`. |
-| Movies look out of date | Check job state and per-camera finish times. Run collection then rendering; wait and reopen the movie. |
+| Movies look out of date | Check job state and per-camera finish times. Run rendering, which collects first; wait and reopen the movie. |
 | “Already running” | Another invocation holds that job's lock. Wait for it to finish before retrying. Collection and rendering have separate locks. |
 | Prior run was interrupted | Check the log, then rerun or wait for the next schedule. Reusable completed sections are retained. |
 | Volume unavailable or mismatched | Reconnect the expected volume and check configured paths/UUID. No substitute output folder is created on a missing volume. |

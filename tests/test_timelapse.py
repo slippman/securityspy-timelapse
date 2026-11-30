@@ -146,6 +146,74 @@ class Tests(unittest.TestCase):
             app.collect()
         self.assertFalse(app.root.exists())
 
+    def test_render_collects_previous_hours_final_images_without_later_reencode(self):
+        from datetime import datetime
+        self.clock = datetime(2026, 12, 10, 12, 0, tzinfo=self.app.zone).timestamp()
+        image = self.image(hour=11, minute=59, second=55)
+        self.app.collect()
+        self.assertTrue(image.exists())  # Too new for the on-the-hour collection.
+        self.clock += 5 * 60
+        self.assertEqual(self.app.execute('render'), 0)
+        hour = self.app.work('Camera One') / 'hours/2026-12-10/11-0500/manifest.json'
+        self.assertEqual(len(read_json(hour)['sources']), 1)
+        self.assertFalse(image.exists())
+        encoded = self.app.encodes
+        self.clock += 60 * 60
+        self.assertEqual(self.app.execute('render'), 0)
+        self.assertEqual(self.app.encodes, encoded)
+        self.assertFalse(read_json(self.app.state / 'collect-status.json')['running'])
+
+    def test_waiting_collector_lock_acquires_after_active_collector_finishes(self):
+        other = FakeApp(self.cfg)
+        held = self.app.lock('collect')
+        held.__enter__()
+        released = False
+        def finish_collector(_):
+            nonlocal released
+            held.__exit__(None, None, None)
+            released = True
+        try:
+            with patch('securityspy_timelapse.timelapse.time.sleep', side_effect=finish_collector) as sleep:
+                with other.lock('collect', wait_seconds=1) as acquired:
+                    self.assertTrue(acquired)
+                sleep.assert_called_once()
+        finally:
+            if not released:
+                held.__exit__(None, None, None)
+
+    def test_render_lock_timeout_reports_error_and_does_not_encode(self):
+        self.image()
+        other = FakeApp(self.cfg)
+        original_lock = self.app.lock
+        def quick_lock(command, **kwargs):
+            return original_lock(command, wait_seconds=0.001 if command == 'collect' else 0)
+        with other.lock('collect'):
+            with patch.object(self.app, 'lock', side_effect=quick_lock):
+                self.assertEqual(self.app.execute('render'), 1)
+        self.assertEqual(self.app.encodes, 0)
+        state = read_json(self.app.state / 'render-status.json')
+        self.assertFalse(state['running'])
+        self.assertIn('Timed out waiting for collect', state['errors'][0])
+        self.assertFalse((self.app.state / 'collect-status.json').exists())
+
+    def test_pre_render_collection_failure_is_reported_by_both_jobs(self):
+        with patch.object(self.app, 'collect', side_effect=OSError('simulated collection failure')):
+            self.assertEqual(self.app.execute('render'), 1)
+        for job in ('collect', 'render'):
+            state = read_json(self.app.state / (job + '-status.json'))
+            self.assertFalse(state['running'])
+            self.assertIn('simulated collection failure', state['errors'][0])
+            self.assertIsNone(state['last_success'])
+
+    def test_render_dry_run_does_not_collect_or_create_state(self):
+        image = self.image()
+        dry = FakeApp(self.cfg, dry_run=True)
+        dry.now = lambda: self.clock
+        self.assertEqual(dry.execute('render'), 0)
+        self.assertTrue(image.exists())
+        self.assertFalse(dry.root.exists())
+        self.assertFalse(dry.state.exists())
+
     def test_missing_frames_are_not_filled(self):
         for second in [0, 5, 20, 55]:
             self.image(second=second)
