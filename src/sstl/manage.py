@@ -47,7 +47,7 @@ def run(args, parser):
             print('Updated', app.root / 'README.md')
             return
     if args.action == 'install':
-        runtime = PROJECT / '.venv' / 'bin' / 'ss-timelapse'
+        runtime = PROJECT / '.venv' / 'bin' / 'sstl'
         if not runtime.is_file():
             raise RuntimeError('Run uv sync before installing LaunchAgents.')
         agents.mkdir(parents=True, exist_ok=True)
@@ -76,7 +76,7 @@ def run(args, parser):
             target.write_bytes(plistlib.dumps(value))
             target.chmod(0o644)
             print('Installed', target)
-        print('Agents are installed but not loaded. Run ss-timelapse manage enable after initial validation.')
+        print('Agents are installed but not loaded. Run sstl manage enable after initial validation.')
     elif args.action in ('enable', 'disable'):
         for job in ('collect', 'render'):
             label = label_prefix + '.' + job
@@ -119,7 +119,7 @@ def run(args, parser):
                 if updated != original:
                     atomic_json(manifest, updated)
                     changed += 1
-        print(f'Relocated cached paths in {changed} manifests. Run ss-timelapse manage guide and dry runs before enabling jobs.')
+        print(f'Relocated cached paths in {changed} manifests. Run sstl manage guide and dry runs before enabling jobs.')
     elif args.action == 'status':
         agents = {}
         for job in ('collect', 'render'):

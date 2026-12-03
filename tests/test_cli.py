@@ -1,4 +1,7 @@
 import contextlib
+import os
+import subprocess
+import sys
 import io
 from pathlib import Path
 import plistlib
@@ -6,9 +9,9 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from securityspy_timelapse import cli, manage
-from securityspy_timelapse.status_output import Terminal, duration, size_text
-from securityspy_timelapse.timelapse import atomic_json, local_time_text
+from sstl import cli, manage
+from sstl.status_output import Terminal, duration, size_text
+from sstl.timelapse import atomic_json, local_time_text, PROJECT
 
 
 class CliTests(unittest.TestCase):
@@ -34,6 +37,21 @@ class CliTests(unittest.TestCase):
         self.assertEqual(size_text(193_200_000), '193.20 MB')
         self.assertEqual(duration(993.8), '16m 34s')
         self.assertEqual(duration(None), '—')
+
+    def test_project_resources_are_found_with_src_layout(self):
+        args = cli.build_parser().parse_args(['status'])
+        self.assertEqual(args.config, PROJECT / 'config.json')
+        self.assertTrue((PROJECT / 'config.example.json').is_file())
+        self.assertTrue((PROJECT / 'OPERATOR_README.md').is_file())
+
+    def test_installed_module_runs_from_another_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ)
+            env.pop('PYTHONPATH', None)
+            result = subprocess.run([sys.executable, '-m', 'sstl', '--help'], cwd=directory,
+                                    env=env, capture_output=True, text=True, check=True)
+        self.assertIn('usage: sstl ', result.stdout)
+        self.assertNotIn('ss-timelapse', result.stdout)
 
     def test_help_lists_operations(self):
         output = io.StringIO()
@@ -63,7 +81,7 @@ class CliTests(unittest.TestCase):
             arguments, parser = run.call_args.args
             self.assertEqual(arguments.action, 'status')
             self.assertEqual(arguments.config, Path('/example/config.json'))
-            self.assertEqual(parser.prog, 'ss-timelapse manage')
+            self.assertEqual(parser.prog, 'sstl manage')
 
     def test_status_uses_local_agent_label_override(self):
         config = {'launchagent_label_prefix': 'example.timelapse'}
@@ -85,7 +103,7 @@ class CliTests(unittest.TestCase):
             root = Path(tmp)
             project, home = root / 'project', root / 'home'
             project.mkdir(); home.mkdir()
-            runtime = project / '.venv/bin/ss-timelapse'
+            runtime = project / '.venv/bin/sstl'
             runtime.parent.mkdir(parents=True)
             runtime.write_text('test executable')
             (project / 'OPERATOR_README.md').write_text('Operating guide')
@@ -100,7 +118,7 @@ class CliTests(unittest.TestCase):
             with patch.object(manage, 'PROJECT', project), patch.object(Path, 'home', return_value=home), contextlib.redirect_stdout(io.StringIO()):
                 cli.main(['manage', 'install', '--config', str(configuration)])
             for operation in ['collect', 'render']:
-                plist = home / 'Library/LaunchAgents' / f'local.securityspy-timelapse.{operation}.plist'
+                plist = home / 'Library/LaunchAgents' / f'local.sstl.{operation}.plist'
                 data = plistlib.loads(plist.read_bytes())
                 self.assertEqual(data['ProgramArguments'], [str(runtime), operation, '--config', str(configuration.resolve())])
                 self.assertTrue(data['RunAtLoad'])

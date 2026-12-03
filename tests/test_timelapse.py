@@ -10,8 +10,8 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from securityspy_timelapse.timelapse import App, atomic_json, read_json, capture_time, choose_frames, digest, identity
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from sstl.timelapse import App, atomic_json, read_json, capture_time, choose_frames, digest, identity
 
 
 class FakeApp(App):
@@ -101,7 +101,7 @@ class Tests(unittest.TestCase):
         p = self.image()
         def mutate(_):
             p.write_bytes(b'changed')
-        with patch('securityspy_timelapse.timelapse.time.sleep', mutate):
+        with patch('sstl.timelapse.time.sleep', mutate):
             self.app.collect()
         self.assertTrue(p.exists())
 
@@ -173,7 +173,7 @@ class Tests(unittest.TestCase):
             held.__exit__(None, None, None)
             released = True
         try:
-            with patch('securityspy_timelapse.timelapse.time.sleep', side_effect=finish_collector) as sleep:
+            with patch('sstl.timelapse.time.sleep', side_effect=finish_collector) as sleep:
                 with other.lock('collect', wait_seconds=1) as acquired:
                     self.assertTrue(acquired)
                 sleep.assert_called_once()
@@ -329,7 +329,7 @@ class Tests(unittest.TestCase):
         frames = self.app.raw_days('Camera One')['2026-12-01']
         self.app.build_day('Camera One', '2026-12-01', frames, '2026-12-10')
         hours = self.app.work('Camera One') / 'hours/2026-12-01'
-        with patch('securityspy_timelapse.timelapse.shutil.rmtree', side_effect=PermissionError('simulated cache deletion failure')):
+        with patch('sstl.timelapse.shutil.rmtree', side_effect=PermissionError('simulated cache deletion failure')):
             self.app.cleanup('Camera One', '2026-12-10')
         self.assertEqual(read_json(self.app.day_manifest('Camera One', '2026-12-01'))['cleanup'], 'complete')
         self.assertTrue(hours.exists())
@@ -510,7 +510,7 @@ class Tests(unittest.TestCase):
         self.assertTrue((self.app.root / frames[0]['path']).exists())
 
     def test_relocation_rewrites_cached_paths_without_touching_movies(self):
-        import securityspy_timelapse.manage as manage
+        import sstl.manage as manage
         from types import SimpleNamespace
         self.app.root.mkdir()
         old = '/old/volume/Timelapse'

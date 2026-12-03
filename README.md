@@ -1,4 +1,6 @@
-# SecuritySpy Timelapse
+# SSTL
+
+SecuritySpy Timelapse.
 
 Turn SecuritySpy JPEG captures into daily, weekly, and monthly time-lapse movies. Keep motion recordings in their original format, organize source images automatically, and rebuild only the video sections that changed.
 
@@ -7,8 +9,8 @@ Turn SecuritySpy JPEG captures into daily, weekly, and monthly time-lapse movies
 Requires macOS, Python 3.9 or later, uv, FFmpeg with `libx265`, and SecuritySpy configured to capture JPEG images. The examples assume you are working from the project folder with its environment activated.
 
 ```sh
-git clone https://github.com/slippman/securityspy-timelapse.git
-cd securityspy-timelapse
+git clone https://github.com/slippman/sstl.git
+cd sstl
 uv sync --locked
 source .venv/bin/activate
 cp config.example.json config.json
@@ -24,10 +26,10 @@ Edit `config.json` before continuing:
 Preview collection, then build your first movies:
 
 ```sh
-ss-timelapse collect --dry-run
-ss-timelapse collect
-ss-timelapse render
-ss-timelapse status
+sstl collect --dry-run
+sstl collect
+sstl render
+sstl status
 ```
 
 Open the camera folders under `output_root` to find `Today.mp4`, `This Week.mp4`, and `This Month.mp4`. Collection **moves** finished JPEGs and their matching thumbnails out of the original capture folders. Rendering also removes eligible recovery files after verification; the example configuration retains source images for at least 48 hours. Review [retention](OPERATOR_README.md#retention-and-verification) before enabling automation.
@@ -35,9 +37,9 @@ Open the camera folders under `output_root` to find `Today.mp4`, `This Week.mp4`
 To schedule collection every two minutes and start movie builds hourly at :05:
 
 ```sh
-ss-timelapse manage install
-ss-timelapse manage enable
-ss-timelapse manage status
+sstl manage install
+sstl manage enable
+sstl manage status
 ```
 
 Both jobs also run when loaded and at login. They run in your logged-in user session. See the [operating guide](OPERATOR_README.md) for configuration, schedules, storage, and recovery.
@@ -85,29 +87,41 @@ Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into t
 
 The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. The hourly schedule starts processing; it does not guarantee publication at :05. Missing capture periods are skipped.
 
-Every render collects stable images before encoding. To update Today immediately, run `ss-timelapse render`, wait for completion, then reopen the movie.
+Every render collects stable images before encoding. To update Today immediately, run `sstl render`, wait for completion, then reopen the movie.
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
-| `ss-timelapse collect` | Move stable captures into per-camera source-image folders. |
-| `ss-timelapse render` | Collect stable images, build changed movies, and clean up eligible recovery files. |
-| `ss-timelapse status` | Show job progress, camera render times, movie sizes, and free space. |
-| `ss-timelapse manage status` | Show status including scheduled-job state. |
-| `ss-timelapse manage install` | Write LaunchAgent definitions and the output-folder operating guide. |
-| `ss-timelapse manage enable` | Load and enable scheduled jobs. |
-| `ss-timelapse manage disable` | Unload and persistently disable scheduled jobs. |
-| `ss-timelapse manage guide` | Refresh the output-folder operating guide. |
+| `sstl collect` | Move stable captures into per-camera source-image folders. |
+| `sstl render` | Collect stable images, build changed movies, and clean up eligible recovery files. |
+| `sstl status` | Show job progress, camera render times, movie sizes, and free space. |
+| `sstl manage status` | Show status including scheduled-job state. |
+| `sstl manage install` | Write LaunchAgent definitions and the output-folder operating guide. |
+| `sstl manage enable` | Load and enable scheduled jobs. |
+| `sstl manage disable` | Unload and persistently disable scheduled jobs. |
+| `sstl manage guide` | Refresh the output-folder operating guide. |
 
-`collect` and `render` accept `--dry-run`. All actions accept `--config <file>` after the action, for example `ss-timelapse manage status --config config.json`. Without activation, prefix a command with `uv run --locked`.
+`collect` and `render` accept `--dry-run`. All actions accept `--config <file>` after the action, for example `sstl manage status --config config.json`. Without activation, prefix a command with `uv run --locked`.
+
+## Project layout
+
+```text
+sstl/
+├── pyproject.toml
+├── config.example.json
+├── src/sstl/             # Python application
+└── tests/
+```
+
+The command, distribution, and import package are all named `sstl`. The application code lives under `src` so it is separate from configuration, tests, and documentation.
 
 ## Documentation
 
 - [Operating guide](OPERATOR_README.md): configuration reference, scheduling, retention, recovery, and relocation.
 - [Contributing](CONTRIBUTING.md): development workflow, tests, and pull requests.
 - [Security policy](SECURITY.md): private vulnerability reports and handling sensitive data.
-- [Issues](https://github.com/slippman/securityspy-timelapse/issues): bug reports and feature requests. Remove private details before posting.
+- [Issues](https://github.com/slippman/sstl/issues): bug reports and feature requests. Remove private details before posting.
 
 ## Contributing
 

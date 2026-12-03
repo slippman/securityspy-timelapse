@@ -1,4 +1,4 @@
-"""Allow the same CLI through python -m securityspy_timelapse."""
+"""Allow the same CLI through python -m sstl."""
 import sys
 from .cli import main
 

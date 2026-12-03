@@ -20,9 +20,9 @@ import time
 from zoneinfo import ZoneInfo
 from .status_output import Terminal, duration, size_text
 
-PROJECT = Path(__file__).resolve().parents[1]
+PROJECT = Path(__file__).resolve().parents[2]
 VARIANTS = {'all': 0, 'minute': 60, 'five-minute': 300}
-LABEL_PREFIX = 'local.securityspy-timelapse'
+LABEL_PREFIX = 'local.sstl'
 
 
 def read_json(path, default=None):

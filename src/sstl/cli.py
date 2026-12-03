@@ -6,7 +6,7 @@ from .timelapse import App, PROJECT, read_json
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="ss-timelapse", description="Collect camera images, create time-lapse movies, and manage scheduled jobs.")
+    parser = argparse.ArgumentParser(prog="sstl", description="Collect camera images, create time-lapse movies, and manage scheduled jobs.")
     commands = parser.add_subparsers(dest="operation", required=True)
     for name, description in [
         ("collect", "Move completed images into the time-lapse folders."),

@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Use GitHub's [private vulnerability reporting form](https://github.com/slippman/securityspy-timelapse/security/advisories/new). Do not disclose exploit details, credentials, or private recordings in a public issue.
+Use GitHub's [private vulnerability reporting form](https://github.com/slippman/sstl/security/advisories/new). Do not disclose exploit details, credentials, or private recordings in a public issue.
 
 Include the affected commit or version, the behavior you observed, potential impact, and reproduction steps using synthetic data. Remove usernames, network addresses, camera names, volume identifiers, and credentials from configuration and log excerpts.
 

@@ -4,7 +4,7 @@ Thank you for helping improve SecuritySpy Timelapse. Bug reports, documentation 
 
 ## Before opening an issue
 
-Check existing [issues](https://github.com/slippman/securityspy-timelapse/issues) and the [troubleshooting guide](OPERATOR_README.md#troubleshooting). For a bug report, include:
+Check existing [issues](https://github.com/slippman/sstl/issues) and the [troubleshooting guide](OPERATOR_README.md#troubleshooting). For a bug report, include:
 
 - The command you ran, expected behavior, and observed behavior.
 - macOS, Python, FFmpeg, and project versions or commit ID.
@@ -31,10 +31,10 @@ The integration test discovers FFmpeg on PATH and generates its own sample image
 
 | Path | Responsibility |
 | --- | --- |
-| `securityspy_timelapse/cli.py` | Public command-line interface. |
-| `securityspy_timelapse/timelapse.py` | Collection, encoding, assembly, verification, cleanup, and job state. |
-| `securityspy_timelapse/manage.py` | LaunchAgents, operating-guide publication, and relocation. |
-| `securityspy_timelapse/status_output.py` | Terminal formatting and readable measurements. |
+| `src/sstl/cli.py` | Public command-line interface. |
+| `src/sstl/timelapse.py` | Collection, encoding, assembly, verification, cleanup, and job state. |
+| `src/sstl/manage.py` | LaunchAgents, operating-guide publication, and relocation. |
+| `src/sstl/status_output.py` | Terminal formatting and readable measurements. |
 | `tests/` | Unit tests and the synthetic FFmpeg integration test. |
 | `config.example.json` | Generic configuration template. |
 | `OPERATOR_README.md` | Operating guide copied into configured output folders. |

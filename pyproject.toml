@@ -1,6 +1,6 @@
 [project]
-name = "securityspy-timelapse"
-version = "0.1.0"
+name = "sstl"
+version = "0.2.0"
 description = "Collect SecuritySpy images and build recoverable time-lapse movies."
 readme = "README.md"
 license = "MIT"
@@ -9,15 +9,18 @@ requires-python = ">=3.9"
 dependencies = []
 
 [project.urls]
-Repository = "https://github.com/slippman/securityspy-timelapse"
-Issues = "https://github.com/slippman/securityspy-timelapse/issues"
+Repository = "https://github.com/slippman/sstl"
+Issues = "https://github.com/slippman/sstl/issues"
 
 [project.scripts]
-ss-timelapse = "securityspy_timelapse.cli:main"
+sstl = "sstl.cli:main"
 
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["securityspy_timelapse"]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

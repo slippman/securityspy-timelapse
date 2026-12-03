@@ -3,6 +3,6 @@ revision = 3
 requires-python = ">=3.9"
 
 [[package]]
-name = "securityspy-timelapse"
-version = "0.1.0"
+name = "sstl"
+version = "0.2.0"
 source = { editable = "." }

@@ -19,5 +19,5 @@
   "stability_seconds": 2,
   "source_retention_hours": 48,
   "render_budget_seconds": 3300,
-  "launchagent_label_prefix": "local.securityspy-timelapse"
+  "launchagent_label_prefix": "local.sstl"
 }

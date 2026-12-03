@@ -1,11 +1,11 @@
-# SecuritySpy Timelapse operating guide
+# SSTL operating guide
 
 This guide covers configuration, scheduled operation, storage management, and recovery. Commands assume the project environment is active and the current directory is the project folder. Alternatively, prefix commands with `uv run --locked`.
 
 ## Update Today now
 
 ```sh
-ss-timelapse render
+sstl render
 ```
 
 Wait for the render to finish, then reopen `Today.mp4` in the appropriate camera folder under `output_root`. Rendering first collects the latest stable JPEGs, including the final captures from the previous hour. If collection is already running, the render waits up to two minutes to acquire its lock and then performs a fresh collection pass. A timeout stops the render and reports an error. If another render already holds the job lock, the new invocation is skipped. Wait for that job to finish before retrying.
@@ -55,33 +55,33 @@ Each source camera folder must contain `YYYY-MM-DD` directories. JPEG names must
 | `threads` | `2` | x265 worker-pool setting. Verification decoding separately uses two threads. |
 | `source_retention_hours` | `48` | Minimum age of the newest capture in a completed day before source cleanup. |
 | `render_budget_seconds` | `3300` | Processing budget divided equally between configured cameras. A camera's remaining budget limits each FFmpeg invocation. |
-| `launchagent_label_prefix` | `local.securityspy-timelapse` | Prefix for the `.collect` and `.render` LaunchAgent labels. |
+| `launchagent_label_prefix` | `local.sstl` | Prefix for the `.collect` and `.render` LaunchAgent labels. |
 
 Keep encoding settings consistent with existing caches. Changing resolution, playback rate, encoding settings, timezone, or camera mappings requires a deliberate migration or rebuild; changing the configuration alone does not migrate existing archives. The older `source_retention_days` setting remains a fallback when `source_retention_hours` is absent.
 
 ## Scheduling
 
 ```sh
-ss-timelapse manage install
-ss-timelapse manage enable
-ss-timelapse manage status
+sstl manage install
+sstl manage enable
+sstl manage status
 ```
 
 `install` writes agent definitions and the output-folder guide; it does not load jobs. `enable` loads jobs, which can run immediately because `RunAtLoad` is enabled. Both jobs also run at login. They require the installing user to be logged in.
 
 | Job | Schedule | Default label |
 | --- | --- | --- |
-| Collection | Every two minutes: :00, :02, …, :58 | `local.securityspy-timelapse.collect` |
-| Rendering | Hourly at :05 | `local.securityspy-timelapse.render` |
+| Collection | Every two minutes: :00, :02, …, :58 | `local.sstl.collect` |
+| Rendering | Hourly at :05 | `local.sstl.render` |
 
-Agent definitions are in `~/Library/LaunchAgents`. Jobs use the project `.venv/bin/ss-timelapse` directly, with Standard process type and Nice 10. The shell does not need to activate an environment for scheduled jobs. If macOS requests access to a removable volume, grant it to the process running the job.
+Agent definitions are in `~/Library/LaunchAgents`. Jobs use the project `.venv/bin/sstl` directly, with Standard process type and Nice 10. The shell does not need to activate an environment for scheduled jobs. If macOS requests access to a removable volume, grant it to the process running the job.
 
 Cameras process sequentially in configuration order. Each movie is replaced when it is ready, so one camera may show a newer update time while another is still building. The overall successful-render timestamp changes only after a run finishes without reported problems.
 
 To pause scheduling:
 
 ```sh
-ss-timelapse manage disable
+sstl manage disable
 ```
 
 This unloads both jobs and keeps them disabled at login. It does not stop SecuritySpy capturing JPEGs; disable image capture separately if needed. Unloading an active job can interrupt processing. The previous published movie remains available and the next render resumes reusable work.
@@ -124,7 +124,7 @@ JPEGs are encoded into reusable video sections. Assembly joins those sections wi
 ## Status and logs
 
 ```sh
-ss-timelapse manage status
+sstl manage status
 ```
 
 | Status field | Meaning |
@@ -178,14 +178,16 @@ Failed builds preserve the last published movie. Locks prevent duplicate invocat
 1. Disable both jobs and allow active manual runs to finish.
 2. Keep a recoverable copy of the project and output. Move the entire output folder, including hidden `.work` and sidecar manifests.
 3. Update local configuration paths, expected volume UUID, camera mappings, and FFmpeg executable as needed.
-4. From the project folder, run `uv sync --locked` and reactivate its environment. Run `ss-timelapse manage install` to regenerate agent definitions and the guide.
+4. From the project folder, run `uv sync --locked` and reactivate its environment. Run `sstl manage install` to regenerate agent definitions and the guide.
 5. If `output_root` moved, run the command below before enabling jobs.
 6. Dry-run collection and rendering, then perform a manual build and inspect the result. Enable scheduling once the new location works.
 
 ```sh
-ss-timelapse manage relocate --from-root "<previous-output-folder>"
+sstl manage relocate --from-root "<previous-output-folder>"
 ```
 
 Use the previous absolute output path. The command rewrites stored paths in manifests; it does not move files or alter movie contents. Both scheduled jobs must be unloaded.
+
+If the project directory moves, recreate its `.venv` at the new location before reinstalling jobs; installed command launchers can contain absolute paths to the previous environment. Remove obsolete LaunchAgent definitions only after unloading their old labels.
 
 For an in-place code upgrade, disable jobs, update the checkout, run `uv sync --locked`, reinstall job definitions, test manually, and re-enable scheduling. Keep local `config.json` and recovery data; do not replace them with the example configuration.
