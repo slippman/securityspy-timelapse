@@ -526,6 +526,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(read_json(manifest)['sources'][0]['path'], 'Camera One/Source Images/photo.jpg')
         self.assertEqual(movie.read_bytes(), b'original-movie')
 
+    def test_worker_override_keeps_config_and_completed_sections(self):
+        original_config = copy.deepcopy(self.cfg)
+        self.image(); self.app.render()
+        tuned = FakeApp(self.cfg, render_threads=4)
+        tuned.now = lambda: self.clock
+        tuned.render()
+        self.assertEqual(tuned.encodes, 0)
+        # New footage is encoded with the override; the old hour is still reused.
+        self.image(hour=11)
+        with patch.object(tuned, 'encode', wraps=tuned.encode) as encode:
+            tuned.render()
+        self.assertEqual(encode.call_count, 3)
+        self.assertEqual(tuned.render_threads, 4)
+        self.assertEqual(self.cfg, original_config)
+        self.assertEqual(tuned.profile, self.app.profile)
+
     def test_retry_reuses_sections_completed_before_timeout(self):
         self.image(); self.app.collect()
         frames = self.app.raw_days('Camera One')['2026-12-10']
@@ -547,12 +563,17 @@ class Tests(unittest.TestCase):
         jpeg = Path(self.temp.name) / 'fixture.jpg'
         subprocess.run([self.cfg['ffmpeg'], '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240', '-frames:v', '1', str(jpeg)], check=True)
         self.cfg['cameras'] = {'Camera One': 'Camera One - HD'}
-        app = App(self.cfg); app.now = lambda: self.clock
+        app = App(self.cfg, render_threads=4); app.now = lambda: self.clock
         p = self.image(content=jpeg.read_bytes())
         self.image(second=5, content=b'broken-jpeg')
         self.image(second=10, content=jpeg.read_bytes())
         self.image(hour=11, content=jpeg.read_bytes())
-        app.collect(); app.render()
+        with patch.object(app, 'run_ffmpeg', wraps=app.run_ffmpeg) as ffmpeg:
+            app.collect(); app.render()
+        encoding_calls = [call.args[0] for call in ffmpeg.call_args_list if '-x265-params' in call.args[0]]
+        self.assertTrue(encoding_calls)
+        for arguments in encoding_calls:
+            self.assertIn('pools=4:', arguments[arguments.index('-x265-params') + 1])
         manifest = read_json(app.day_manifest('Camera One', '2026-12-10'))
         self.assertEqual(manifest['outputs']['all']['frames'], 3)
         self.assertTrue(list((app.camera_dir('Camera One') / 'Source Images/Quarantine').rglob('*.jpg')))

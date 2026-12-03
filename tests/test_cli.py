@@ -75,6 +75,26 @@ class CliTests(unittest.TestCase):
                 cli.main([operation])
                 app.return_value.execute.assert_called_once_with(operation)
 
+    def test_render_speed_options_are_per_run_overrides(self):
+        for flags, workers in [(['--fast'], 4), (['--threads', '3'], 3)]:
+            with self.subTest(flags=flags), patch.object(cli, 'read_json', return_value={'threads': 2}), patch.object(cli, 'App') as app:
+                cli.main(['render', *flags])
+                self.assertEqual(app.call_args.kwargs, {'render_threads': workers})
+                self.assertEqual(app.call_args.args[0], {'threads': 2})
+                app.return_value.execute.assert_called_once_with('render')
+
+    def test_render_worker_count_must_be_positive_integer(self):
+        for value in ('0', '-1', '1.5', 'invalid'):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
+                cli.build_parser().parse_args(['render', '--threads', value])
+            self.assertEqual(result.exception.code, 2)
+
+    def test_render_speed_flags_are_exclusive_and_render_only(self):
+        for arguments in (['render', '--fast', '--threads', '3'], ['collect', '--fast'], ['status', '--threads', '3']):
+            with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
+                cli.build_parser().parse_args(arguments)
+            self.assertEqual(result.exception.code, 2)
+
     def test_management_action_and_options_are_forwarded(self):
         with patch.object(manage, 'run', return_value=4) as run:
             self.assertEqual(cli.main(['manage', 'status', '--config', '/example/config.json']), 4)

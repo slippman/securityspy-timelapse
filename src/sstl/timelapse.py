@@ -97,8 +97,11 @@ def choose_frames(frames, interval):
 
 
 class App:
-    def __init__(self, config, config_path=None, dry_run=False):
+    def __init__(self, config, config_path=None, dry_run=False, render_threads=None):
         self.cfg = config
+        self.render_threads = config['threads'] if render_threads is None else render_threads
+        if not isinstance(self.render_threads, int) or self.render_threads < 1:
+            raise ValueError('Encoder worker count must be a positive integer.')
         self.config_path = Path(config_path or PROJECT / 'config.json').resolve()
         self.root = Path(config['output_root'])
         self.source = Path(config['source_root'])
@@ -114,6 +117,8 @@ class App:
         console = logging.StreamHandler(sys.stdout)
         console.setFormatter(logging.Formatter('%(message)s'))
         self.log.addHandler(console)
+        # Runtime worker overrides are not part of cache identity: they change
+        # execution capacity, not the requested movie contents or quality.
         self.profile = {key: config[key] for key in ('fps', 'crf', 'preset', 'threads', 'width', 'height')}
 
     def mounted(self):
@@ -339,7 +344,7 @@ class App:
                 '-i', str(temp / '%06d.jpg'), '-frames:v', str(len(frames)), '-an',
                 '-fps_mode', 'passthrough', '-c:v', 'libx265', '-preset', self.cfg['preset'],
                 '-crf', str(self.cfg['crf']), '-x265-params',
-                f"pools={self.cfg['threads']}:frame-threads=1:log-level=error:level-idc=5.1" + (":bframes=0" if len(frames) < 64 else ""),
+                f"pools={self.render_threads}:frame-threads=1:log-level=error:level-idc=5.1" + (":bframes=0" if len(frames) < 64 else ""),
                 '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1', '-movflags', '+faststart', str(output)])
             self.verify(output, len(frames), full=True)
             action = 'Updated' if destination.exists() else 'Created'
@@ -642,6 +647,7 @@ class App:
                 self.say('Removed interrupted temporary build ' + str(path.relative_to(self.root)) + '; source images preserved.')
 
     def render(self):
+        self.say(f'Render encoder workers: {self.render_threads}; configured default: {self.cfg["threads"]}.')
         # Collect once at the start, not per camera, so the preceding hour's
         # stable final captures are available before either camera is encoded.
         if self.dry_run:

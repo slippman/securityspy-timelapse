@@ -89,6 +89,22 @@ The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cam
 
 Every render collects stable images before encoding. To update Today immediately, run `sstl render`, wait for completion, then reopen the movie.
 
+## Faster on-demand rendering
+
+Scheduled jobs use the worker count in `config.json`. To give a manual render more CPU without changing those defaults:
+
+```sh
+sstl render --fast
+```
+
+`--fast` uses four encoder workers for that run. To choose another count:
+
+```sh
+sstl render --threads 3
+```
+
+These options are mutually exclusive. They keep the configured compression quality and preset, reuse existing cached sections, and apply only to new or changed sections. More workers may finish sooner but do not guarantee proportional speedups or impose a strict CPU-percentage limit. If a render is already active, the new invocation is skipped; flags do not change a running job.
+
 ## Commands
 
 | Command | Description |

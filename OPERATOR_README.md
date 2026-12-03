@@ -10,6 +10,18 @@ sstl render
 
 Wait for the render to finish, then reopen `Today.mp4` in the appropriate camera folder under `output_root`. Rendering first collects the latest stable JPEGs, including the final captures from the previous hour. If collection is already running, the render waits up to two minutes to acquire its lock and then performs a fresh collection pass. A timeout stops the render and reports an error. If another render already holds the job lock, the new invocation is skipped. Wait for that job to finish before retrying.
 
+## Per-run CPU settings
+
+| Command | Behavior |
+| --- | --- |
+| `sstl render` | Use the encoder worker count from local configuration. |
+| `sstl render --fast` | Use four encoder workers for this invocation. |
+| `sstl render --threads 3` | Use a specific positive worker count for this invocation. |
+
+The overrides leave scheduled-job defaults, compression quality, and encoding preset unchanged. Existing video sections are reused; changing the runtime worker count does not rebuild the archive. The render log records both the selected count and configured default. Overrides apply to the encoder worker pool; decoding and other FFmpeg threads are separate, so this is not a hard CPU limit. Do not combine `--fast` and `--threads`. Use `--dry-run` with either option to preview without modifying captures or movies.
+
+An override starts with a new render. If a job is already running, another invocation is skipped and does not change that job.
+
 ## Configuration
 
 Copy `config.example.json` to the ignored local `config.json` and replace the example values. Paths are not expanded from `~` or environment variables; use absolute paths for storage and executable settings. Keep `output_root` outside the camera capture folders. Source and output must remain on the same filesystem.
