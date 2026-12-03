@@ -4,7 +4,7 @@ Thank you for helping improve SecuritySpy Timelapse. Bug reports, documentation 
 
 ## Before opening an issue
 
-Check existing [issues](https://github.com/slippman/sstl/issues) and the [troubleshooting guide](OPERATOR_README.md#troubleshooting). For a bug report, include:
+Check existing [issues](https://github.com/slippman/securityspy-timelapse/issues) and the [troubleshooting guide](OPERATOR_README.md#troubleshooting). For a bug report, include:
 
 - The command you ran, expected behavior, and observed behavior.
 - macOS, Python, FFmpeg, and project versions or commit ID.

@@ -9,8 +9,8 @@ Turn SecuritySpy JPEG captures into daily, weekly, and monthly time-lapse movies
 Requires macOS, Python 3.9 or later, uv, FFmpeg with `libx265`, and SecuritySpy configured to capture JPEG images. The examples assume you are working from the project folder with its environment activated.
 
 ```sh
-git clone https://github.com/slippman/sstl.git
-cd sstl
+git clone https://github.com/slippman/securityspy-timelapse.git
+cd securityspy-timelapse
 uv sync --locked
 source .venv/bin/activate
 cp config.example.json config.json
@@ -107,7 +107,7 @@ Every render collects stable images before encoding. To update Today immediately
 ## Project layout
 
 ```text
-sstl/
+securityspy-timelapse/
 ├── pyproject.toml
 ├── config.example.json
 ├── src/sstl/             # Python application
@@ -121,7 +121,7 @@ The command, distribution, and import package are all named `sstl`. The applicat
 - [Operating guide](OPERATOR_README.md): configuration reference, scheduling, retention, recovery, and relocation.
 - [Contributing](CONTRIBUTING.md): development workflow, tests, and pull requests.
 - [Security policy](SECURITY.md): private vulnerability reports and handling sensitive data.
-- [Issues](https://github.com/slippman/sstl/issues): bug reports and feature requests. Remove private details before posting.
+- [Issues](https://github.com/slippman/securityspy-timelapse/issues): bug reports and feature requests. Remove private details before posting.
 
 ## Contributing
 
