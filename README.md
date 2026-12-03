@@ -85,7 +85,7 @@ Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into t
 | `Weekly/Week of YYYY-MM-DD.mp4` | Once-per-minute captures | After the week ends. |
 | `Monthly/YYYY-MM.mp4` | Once-per-five-minute captures | After the month ends. |
 
-The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. Scheduled runs start at 12:05 AM, 8:05 AM, and 4:05 PM in the configured timezone; movies become available after processing finishes. Missing capture periods are skipped.
+The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. Scheduled runs start at 12:05 AM, 8:05 AM, and 4:05 PM in the Mac's local timezone; movies become available after processing finishes. Missing capture periods are skipped.
 
 Every render collects stable images before encoding. To update Today immediately, run `sstl render`, wait for completion, then reopen the movie.
 
