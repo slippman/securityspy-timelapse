@@ -75,6 +75,11 @@ class CliTests(unittest.TestCase):
                 cli.main([operation])
                 app.return_value.execute.assert_called_once_with(operation)
 
+    def test_automated_render_routes_due_check(self):
+        with patch.object(cli, 'read_json', return_value={}), patch.object(cli, 'App') as app:
+            cli.main(['render', '--if-due'])
+            app.return_value.execute.assert_called_once_with('render', if_due=True)
+
     def test_render_speed_options_are_per_run_overrides(self):
         for flags, workers in [(['--fast'], 4), (['--threads', '3'], 3)]:
             with self.subTest(flags=flags), patch.object(cli, 'read_json', return_value={'threads': 2}), patch.object(cli, 'App') as app:
@@ -140,7 +145,7 @@ class CliTests(unittest.TestCase):
             for operation in ['collect', 'render']:
                 plist = home / 'Library/LaunchAgents' / f'local.sstl.{operation}.plist'
                 data = plistlib.loads(plist.read_bytes())
-                self.assertEqual(data['ProgramArguments'], [str(runtime), operation, '--config', str(configuration.resolve())])
+                self.assertEqual(data['ProgramArguments'], [str(runtime), operation, '--config', str(configuration.resolve())] + (['--if-due'] if operation == 'render' else []))
                 self.assertTrue(data['RunAtLoad'])
                 expected = [{'Hour': hour, 'Minute': 5} for hour in (0, 8, 16)] if operation == 'render' else [{'Minute': n} for n in range(0, 60, 2)]
                 self.assertEqual(data['StartCalendarInterval'], expected)

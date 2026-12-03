@@ -42,7 +42,7 @@ sstl manage enable
 sstl manage status
 ```
 
-Both jobs also run when loaded and at login. They run in your logged-in user session. See the [operating guide](OPERATOR_README.md) for configuration, schedules, storage, and recovery.
+Collection also runs when loaded and at login. Rendering checks whether a scheduled update was missed and catches up once if needed; otherwise it waits for the next scheduled time. Manual `sstl render` always runs immediately. They run in your logged-in user session. See the [operating guide](OPERATOR_README.md) for configuration, schedules, storage, and recovery.
 
 ## Features
 

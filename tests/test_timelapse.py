@@ -62,6 +62,47 @@ class Tests(unittest.TestCase):
         self.clock = datetime(2026, 12, 10, 12, tzinfo=self.app.zone).timestamp()
         self.app.now = lambda: self.clock
 
+    def test_automated_render_skips_recent_success_without_rewriting_status(self):
+        status = self.app.state / 'render-status.json'
+        original = {'last_success': self.clock - 10, 'errors': []}
+        atomic_json(status, original)
+        with patch('sstl.timelapse.latest_render_slot', return_value=self.clock - 60), patch.object(self.app, 'run_job') as run:
+            self.assertEqual(self.app.execute('render', if_due=True), 0)
+        run.assert_not_called()
+        self.assertEqual(read_json(status), original)
+
+    def test_automated_render_catches_up_missing_or_failed_updates(self):
+        for prior in ({}, {'last_success': self.clock - 3600},
+                      {'last_success': None, 'errors': ['volume unavailable']}):
+            with self.subTest(prior=prior):
+                atomic_json(self.app.state / 'render-status.json', prior)
+                with patch('sstl.timelapse.latest_render_slot', return_value=self.clock - 60), patch.object(self.app, 'run_job', return_value=0) as run:
+                    self.assertEqual(self.app.execute('render', if_due=True), 0)
+                run.assert_called_once_with('render')
+
+    def test_manual_render_does_not_check_schedule(self):
+        with patch('sstl.timelapse.latest_render_slot') as slot, patch.object(self.app, 'run_job', return_value=0) as run:
+            self.assertEqual(self.app.execute('render'), 0)
+        slot.assert_not_called()
+        run.assert_called_once_with('render')
+
+    def test_latest_render_slot_before_at_and_after_triggers_and_dst(self):
+        from sstl.timelapse import latest_render_slot
+        zone = ZoneInfo('America/Denver')
+        cases = [
+            ('2026-12-03T00:04:59', '2026-12-02T16:05:00'),
+            ('2026-12-03T00:05:00', '2026-12-03T00:05:00'),
+            ('2026-12-03T08:04:59', '2026-12-03T00:05:00'),
+            ('2026-12-03T10:22:00', '2026-12-03T08:05:00'),
+            ('2026-12-03T16:05:00', '2026-12-03T16:05:00'),
+            ('2026-03-08T08:04:59', '2026-03-08T00:05:00'),
+            ('2026-11-01T08:05:00', '2026-11-01T08:05:00'),
+        ]
+        for now, expected in cases:
+            with self.subTest(now=now):
+                timestamp = lambda value: datetime.fromisoformat(value).replace(tzinfo=zone).timestamp()
+                self.assertEqual(latest_render_slot(timestamp(now), zone), timestamp(expected))
+
     def image(self, name='Camera One', day='2026-12-10', hour=10, minute=0, second=0, content=b'jpeg', thumbnail=False):
         dt = datetime.fromisoformat(day).replace(hour=hour, minute=minute, second=second, tzinfo=self.app.zone)
         folder = self.source / self.cfg['cameras'][name] / day

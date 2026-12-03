@@ -6,7 +6,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
-from .timelapse import App, PROJECT, LABEL_PREFIX, read_json, atomic_json
+from .timelapse import App, PROJECT, LABEL_PREFIX, read_json, atomic_json, RENDER_HOURS
 
 
 def command(args, check=True):
@@ -55,10 +55,10 @@ def run(args, parser):
         for job in ('collect', 'render'):
             label = label_prefix + '.' + job
             target = agents / (label + '.plist')
-            calendar = [{'Minute': minute} for minute in range(0, 60, 2)] if job == 'collect' else [{'Hour': hour, 'Minute': 5} for hour in (0, 8, 16)]
+            calendar = [{'Minute': minute} for minute in range(0, 60, 2)] if job == 'collect' else [{'Hour': hour, 'Minute': 5} for hour in RENDER_HOURS]
             value = {
                 'Label': label,
-                'ProgramArguments': [str(runtime), job, '--config', str(config_path)],
+                'ProgramArguments': [str(runtime), job, '--config', str(config_path)] + (['--if-due'] if job == 'render' else []),
                 'WorkingDirectory': str(PROJECT),
                 'RunAtLoad': True,
                 'StartCalendarInterval': calendar,

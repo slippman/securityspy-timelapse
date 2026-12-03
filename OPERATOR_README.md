@@ -79,7 +79,7 @@ sstl manage enable
 sstl manage status
 ```
 
-`install` writes agent definitions and the output-folder guide; it does not load jobs. `enable` loads jobs, which can run immediately because `RunAtLoad` is enabled. Both jobs also run at login. They require the installing user to be logged in.
+`install` writes agent definitions and the output-folder guide; it does not load jobs. `enable` loads jobs and collection starts immediately. At load and login, rendering uses `--if-due`: it runs only if the last successful render finished before the most recent scheduled time (or there has never been a successful render). Several missed runs produce one catch-up render. Otherwise it waits for the next scheduled time. Manual `sstl render` always runs immediately. They require the installing user to be logged in.
 
 | Job | Schedule | Default label |
 | --- | --- | --- |

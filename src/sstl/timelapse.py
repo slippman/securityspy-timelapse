@@ -23,6 +23,19 @@ from .status_output import Terminal, duration, size_text
 PROJECT = Path(__file__).resolve().parents[2]
 VARIANTS = {'all': 0, 'minute': 60, 'five-minute': 300}
 LABEL_PREFIX = 'local.sstl'
+RENDER_HOURS = (0, 8, 16)
+
+
+def latest_render_slot(timestamp, zone=None):
+    """Most recent calendar trigger in the Mac's timezone, independent of TZ."""
+    if zone is None:
+        with Path('/etc/localtime').open('rb') as stream:
+            zone = ZoneInfo.from_file(stream)
+    local = datetime.fromtimestamp(timestamp, zone)
+    slots = [datetime.combine(local.date() - timedelta(days=day),
+                              datetime.min.time(), zone).replace(hour=hour, minute=5)
+             for day in (0, 1) for hour in RENDER_HOURS]
+    return max(slot.timestamp() for slot in slots if slot.timestamp() <= timestamp)
 
 
 def read_json(path, default=None):
@@ -788,7 +801,7 @@ class App:
         print('Movies: ' + str(self.root))
         print(terminal.paint('Finished movies are kept until you delete them.', 'muted'))
 
-    def execute(self, command):
+    def execute(self, command, if_due=False):
         if command == 'status':
             self.status()
             return 0
@@ -799,6 +812,13 @@ class App:
         with self.lock(command) as acquired:
             if not acquired:
                 return 0
+            if command == 'render' and if_due:
+                prior = read_json(self.state / 'render-status.json', {})
+                success = prior.get('last_success')
+                if success is not None and success >= latest_render_slot(self.now()):
+                    self.say('Render skipped: movies were already updated after the latest scheduled run; waiting for the next scheduled time.')
+                    return 0
+                self.say('Render catching up: no successful update since the latest scheduled time.')
             return self.run_job(command)
 
     def run_job(self, command):

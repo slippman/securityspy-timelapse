@@ -29,6 +29,7 @@ def build_parser():
         if name != "status":
             command.add_argument("--dry-run", action="store_true", help="Preview the work without changing files.")
         if name == "render":
+            command.add_argument("--if-due", action="store_true", help="Render only if no successful render has finished since the latest scheduled time; used by LaunchAgents.")
             speed = command.add_mutually_exclusive_group()
             speed.add_argument("--threads", type=positive_int, default=None,
                                help="Use this many encoder workers for this run only; keep the configured default otherwise.")
@@ -48,4 +49,6 @@ def main(argv=None):
     if args.operation == "render" and args.threads is not None:
         options['render_threads'] = args.threads
     app = App(read_json(args.config), args.config, args.dry_run, **options)
+    if args.operation == "render" and args.if_due:
+        return app.execute(args.operation, if_due=True)
     return app.execute(args.operation)
