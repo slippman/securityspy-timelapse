@@ -142,7 +142,7 @@ class CliTests(unittest.TestCase):
                 data = plistlib.loads(plist.read_bytes())
                 self.assertEqual(data['ProgramArguments'], [str(runtime), operation, '--config', str(configuration.resolve())])
                 self.assertTrue(data['RunAtLoad'])
-                expected = {'Minute': 5} if operation == 'render' else [{'Minute': n} for n in range(0, 60, 2)]
+                expected = [{'Hour': hour, 'Minute': 5} for hour in (0, 8, 16)] if operation == 'render' else [{'Minute': n} for n in range(0, 60, 2)]
                 self.assertEqual(data['StartCalendarInterval'], expected)
 
 

@@ -34,7 +34,7 @@ sstl status
 
 Open the camera folders under `output_root` to find `Today.mp4`, `This Week.mp4`, and `This Month.mp4`. Collection **moves** finished JPEGs and their matching thumbnails out of the original capture folders. Rendering also removes eligible recovery files after verification; the example configuration retains source images for at least 48 hours. Review [retention](OPERATOR_README.md#retention-and-verification) before enabling automation.
 
-To schedule collection every two minutes and start movie builds hourly at :05:
+To schedule collection every two minutes and start movie builds every eight hours at 12:05 AM, 8:05 AM, and 4:05 PM local time:
 
 ```sh
 sstl manage install
@@ -85,7 +85,7 @@ Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into t
 | `Weekly/Week of YYYY-MM-DD.mp4` | Once-per-minute captures | After the week ends. |
 | `Monthly/YYYY-MM.mp4` | Once-per-five-minute captures | After the month ends. |
 
-The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. The hourly schedule starts processing; it does not guarantee publication at :05. Missing capture periods are skipped.
+The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. Scheduled runs start at 12:05 AM, 8:05 AM, and 4:05 PM in the configured timezone; movies become available after processing finishes. Missing capture periods are skipped.
 
 Every render collects stable images before encoding. To update Today immediately, run `sstl render`, wait for completion, then reopen the movie.
 

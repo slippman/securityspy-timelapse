@@ -268,7 +268,7 @@ class App:
                 self.fail(f'Could not collect {name}: {exc}; other cameras will continue.')
 
     def run_ffmpeg(self, arguments):
-        remaining = max(1, self.render_deadline - time.monotonic()) if self.render_deadline else 3300
+        remaining = max(1, self.render_deadline - time.monotonic()) if self.render_deadline else 14400
         result = subprocess.run([self.cfg['ffmpeg'], '-hide_banner', '-nostdin'] + arguments,
                                 capture_output=True, text=True, timeout=remaining)
         if result.returncode:
@@ -709,7 +709,7 @@ class App:
         terminal = Terminal()
         print(terminal.paint('SECURITYSPY  /  TIME-LAPSE', 'title'))
         print(terminal.paint(local_time_text(self.now(), self.zone), 'muted'))
-        print('Builds start hourly at :05. Cameras are processed in configuration order.')
+        print('Builds start every eight hours at 12:05 AM, 8:05 AM, and 4:05 PM local time.')
         terminal.heading('Jobs')
         for command in ('collect', 'render'):
             state = read_json(self.state / (command + '-status.json'), {})

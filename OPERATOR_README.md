@@ -66,7 +66,7 @@ Each source camera folder must contain `YYYY-MM-DD` directories. JPEG names must
 | `preset` | `medium` | x265 encoding preset. |
 | `threads` | `2` | x265 worker-pool setting. Verification decoding separately uses two threads. |
 | `source_retention_hours` | `48` | Minimum age of the newest capture in a completed day before source cleanup. |
-| `render_budget_seconds` | `3300` | Processing budget divided equally between configured cameras. A camera's remaining budget limits each FFmpeg invocation. |
+| `render_budget_seconds` | `14400` | Four-hour processing budget divided equally between configured cameras, allowing for eight hours of new captures. A camera's remaining budget limits each FFmpeg invocation. |
 | `launchagent_label_prefix` | `local.sstl` | Prefix for the `.collect` and `.render` LaunchAgent labels. |
 
 Keep encoding settings consistent with existing caches. Changing resolution, playback rate, encoding settings, timezone, or camera mappings requires a deliberate migration or rebuild; changing the configuration alone does not migrate existing archives. The older `source_retention_days` setting remains a fallback when `source_retention_hours` is absent.
@@ -84,11 +84,11 @@ sstl manage status
 | Job | Schedule | Default label |
 | --- | --- | --- |
 | Collection | Every two minutes: :00, :02, …, :58 | `local.sstl.collect` |
-| Rendering | Hourly at :05 | `local.sstl.render` |
+| Rendering | 12:05 AM, 8:05 AM, 4:05 PM local time | `local.sstl.render` |
 
 Agent definitions are in `~/Library/LaunchAgents`. Jobs use the project `.venv/bin/sstl` directly, with Standard process type and Nice 10. The shell does not need to activate an environment for scheduled jobs. If macOS requests access to a removable volume, grant it to the process running the job.
 
-Cameras process sequentially in configuration order. Each movie is replaced when it is ready, so one camera may show a newer update time while another is still building. The overall successful-render timestamp changes only after a run finishes without reported problems.
+Rendering runs every eight hours in the configured timezone; collection still runs every two minutes. Run `sstl render` for an on-demand update between scheduled runs. Cameras process sequentially in configuration order. Each movie is replaced when it is ready, so one camera may show a newer update time while another is still building. The overall successful-render timestamp changes only after a run finishes without reported problems.
 
 To pause scheduling:
 
@@ -161,7 +161,7 @@ Application logs contain one-line events with local timestamps. Movie events inc
 
 ## Retention and verification
 
-With the example 48-hour retention setting, source JPEGs, matching thumbnails, and hourly caches become eligible for cleanup once the newest capture in a completed day is at least 48 hours old. Cleanup handles whole days, so individual captures normally remain for 48–72 hours, or longer if verification fails.
+With the example 48-hour retention setting, source JPEGs, matching thumbnails, and hourly caches become eligible for cleanup once the newest capture in a completed day is at least 48 hours old. Cleanup handles whole days, so individual captures normally remain for 48–72 hours, or longer until the next successful render and verification.
 
 Small sampled daily pieces remain until their week or month has ended, every recorded day in that period has completed source retirement, and the corresponding archived movie passes verification. Then those pieces are removed. Small recovery manifests remain. **Finished Daily, Weekly, and Monthly movies are never automatically deleted.** Monitor free space and remove archives separately when appropriate.
 
