@@ -55,7 +55,7 @@ To use the Mac's dedicated H.265 encoder, set these options in your configuratio
 
 `video_bitrate` is in bits per second: `24000000` means 24 Mbps. The portable default remains software H.265 (`libx265`), which uses `crf`, `preset` and `threads`. Hardware encoding uses the bitrate instead; `--fast` and `--threads` do not change its speed. If hardware encoding is unavailable or busy, the run reports an error and preserves the previous movies; it does not fall back to software.
 
-After changing encoders, the first render rebuilds image sections whose encoding settings changed. Older video sections needed for weekly/monthly movies are converted once, verified, and cached before joining. Originals and finished archives are preserved. Conversion copies are removed when their source cache is retired or changed. This first run can take substantially longer than later hourly updates. Source-image retention and movie verification still apply.
+After changing encoders, unchanged legacy video sections are converted once, verified, and cached before joining. Completed daily movies whose captures have not changed are preserved. New or changed captures use the selected encoder. Originals and finished archives are preserved. Conversion copies are removed when their source cache is retired or changed. This first run can take substantially longer than later hourly updates. Source-image retention and movie verification still apply.
 
 ## Features
 

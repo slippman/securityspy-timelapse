@@ -454,7 +454,14 @@ class App:
         manifest_path = directory / 'manifest.json'
         fingerprint = digest({'profile': self.profile, 'frames': frames})
         prior = read_json(manifest_path, {})
-        if prior.get('fingerprint') == fingerprint and all(Path(x['path']).is_file() and Path(x['path']).stat().st_size == x['size'] for x in prior.get('outputs', {}).values()) and len(prior.get('outputs', {})) == 3:
+        reusable = (len(prior.get('outputs', {})) == 3 and all(
+            Path(x['path']).is_file() and Path(x['path']).stat().st_size == x['size']
+            for x in prior.get('outputs', {}).values()))
+        # Legacy software sections can be converted from video when assembling;
+        # there is no need to decode/re-encode every original JPEG during migration.
+        legacy = (self.encoder == 'hevc_videotoolbox' and prior.get('sources') == frames
+                  and all('encoding' not in x for x in prior.get('outputs', {}).values()))
+        if reusable and (prior.get('fingerprint') == fingerprint or legacy):
             return prior
         outputs = {}
         try:
@@ -470,7 +477,12 @@ class App:
                     atomic_json(section_manifest, {'fingerprint': section_signature, 'size': target.stat().st_size,
                                                    'frames': len(selected), 'path': str(target)})
                 outputs[variant] = {'path': str(target), 'frames': len(selected), 'size': target.stat().st_size, 'encoding': self.encoding}
-        except RuntimeError:
+        except RuntimeError as exc:
+            # A busy/unavailable hardware session says nothing about JPEG health.
+            # Fail promptly instead of launching one diagnostic decode per image.
+            if self.encoder == 'hevc_videotoolbox' and any(message in str(exc).lower()
+                    for message in ('cannot create compression session', 'hardware encoder may be busy')):
+                raise
             bad = self.quarantine_bad(frames)
             if bad:
                 valid = [item for item in frames if item not in bad]
@@ -542,6 +554,15 @@ class App:
                 self.move(source, target)
             if late:
                 self.fail(f'Preserved {len(late)} late {name} images for retired day {day} in Late Recovery; existing movie preserved.')
+            return
+        outputs = prior.get('outputs', {})
+        daily_path = self.camera_dir(name) / 'Daily' / (day + '.mp4')
+        if (day < today and prior.get('source_signature') == digest(frames)
+                and len(outputs) == 3 and outputs.get('all', {}).get('path') == str(daily_path)
+                and all(Path(x['path']).is_file() and Path(x['path']).stat().st_size == x['size']
+                        for x in outputs.values())):
+            # A completed day's content has not changed. Preserve its daily movie;
+            # weekly/monthly assembly will normalize its sampled videos if needed.
             return
         hours = {}
         for item in frames:

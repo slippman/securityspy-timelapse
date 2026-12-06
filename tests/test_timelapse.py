@@ -608,6 +608,35 @@ class Tests(unittest.TestCase):
         self.app.build_hour('Camera One', '2026-12-10/10-0700', frames)
         self.assertEqual(self.app.encodes, 3)
 
+    def test_hardware_migration_reuses_unchanged_legacy_hour(self):
+        self.image(); self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-10']
+        record = self.app.build_hour('Camera One', '2026-12-10/10-0500', frames)
+        for output in record['outputs'].values():
+            output.pop('encoding', None)
+        atomic_json(self.app.work('Camera One') / 'hours/2026-12-10/10-0500/manifest.json', record)
+        app = FakeApp({**self.cfg, 'encoder': 'hevc_videotoolbox'})
+        self.assertEqual(app.build_hour('Camera One', '2026-12-10/10-0500', frames), record)
+        self.assertEqual(app.encodes, 0)
+        changed = [{**frames[0], 'size': frames[0]['size'] + 1}]
+        app.build_hour('Camera One', '2026-12-10/10-0500', changed)
+        self.assertGreater(app.encodes, 0)
+
+    def test_completed_daily_movie_is_preserved_when_encoder_changes(self):
+        self.image(day='2026-12-09'); self.app.collect()
+        frames = self.app.raw_days('Camera One')['2026-12-09']
+        self.app.build_day('Camera One', '2026-12-09', frames, '2026-12-10')
+        daily = self.app.camera_dir('Camera One') / 'Daily/2026-12-09.mp4'
+        old = daily.read_bytes()
+        app = FakeApp({**self.cfg, 'encoder': 'hevc_videotoolbox'})
+        app.build_day('Camera One', '2026-12-09', frames, '2026-12-10')
+        self.assertEqual(daily.read_bytes(), old)
+        self.assertEqual(app.encodes, 0)
+        # Late images still update a non-retired day's contents.
+        self.image(day='2026-12-09', second=5); self.app.collect()
+        app.build_day('Camera One', '2026-12-09', self.app.raw_days('Camera One')['2026-12-09'], '2026-12-10')
+        self.assertGreater(app.encodes, 0)
+
     def test_hardware_options_and_cache_identity(self):
         cfg = {**self.cfg, 'encoder': 'hevc_videotoolbox', 'video_bitrate': 24_000_000}
         app = App(cfg)
@@ -641,6 +670,13 @@ class Tests(unittest.TestCase):
         source.unlink()
         app.cleanup_normalized_cache()
         self.assertFalse(Path(result['path']).exists())
+
+    def test_busy_hardware_does_not_scan_or_quarantine_good_images(self):
+        app = FakeApp({**self.cfg, 'encoder': 'hevc_videotoolbox'})
+        with patch.object(app, 'encode', side_effect=RuntimeError('cannot create compression session')), patch.object(app, 'quarantine_bad') as quarantine:
+            with self.assertRaises(RuntimeError):
+                app.build_hour('Camera One', '2026-12-10/10-0500', [])
+            quarantine.assert_not_called()
 
     def test_failed_conversion_preserves_original_and_publication(self):
         app = App({**self.cfg, 'encoder': 'hevc_videotoolbox'})
