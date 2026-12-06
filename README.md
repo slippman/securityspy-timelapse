@@ -34,7 +34,7 @@ sstl status
 
 Open the camera folders under `output_root` to find `Today.mp4`, `This Week.mp4`, and `This Month.mp4`. Collection **moves** finished JPEGs and their matching thumbnails out of the original capture folders. Rendering also removes eligible recovery files after verification; the example configuration retains source images for at least 48 hours. Review [retention](OPERATOR_README.md#retention-and-verification) before enabling automation.
 
-To schedule collection every two minutes and start movie builds every eight hours at 12:05 AM, 8:05 AM, and 4:05 PM local time:
+To schedule collection every two minutes and start movie builds hourly at five minutes past the hour, local time:
 
 ```sh
 sstl manage install
@@ -43,6 +43,19 @@ sstl manage status
 ```
 
 Collection also runs when loaded and at login. Rendering checks whether a scheduled update was missed and catches up once if needed; otherwise it waits for the next scheduled time. Manual `sstl render` always runs immediately. They run in your logged-in user session. See the [operating guide](OPERATOR_README.md) for configuration, schedules, storage, and recovery.
+
+## Hardware encoding on macOS
+
+To use the Mac's dedicated H.265 encoder, set these options in your configuration:
+
+```json
+"encoder": "hevc_videotoolbox",
+"video_bitrate": 24000000
+```
+
+`video_bitrate` is in bits per second: `24000000` means 24 Mbps. The portable default remains software H.265 (`libx265`), which uses `crf`, `preset` and `threads`. Hardware encoding uses the bitrate instead; `--fast` and `--threads` do not change its speed. If hardware encoding is unavailable or busy, the run reports an error and preserves the previous movies; it does not fall back to software.
+
+After changing encoders, the first render rebuilds image sections whose encoding settings changed. Older video sections needed for weekly/monthly movies are converted once, verified, and cached before joining. Originals and finished archives are preserved. Conversion copies are removed when their source cache is retired or changed. This first run can take substantially longer than later hourly updates. Source-image retention and movie verification still apply.
 
 ## Features
 
@@ -85,7 +98,7 @@ Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into t
 | `Weekly/Week of YYYY-MM-DD.mp4` | Once-per-minute captures | After the week ends. |
 | `Monthly/YYYY-MM.mp4` | Once-per-five-minute captures | After the month ends. |
 
-The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. Scheduled runs start at 12:05 AM, 8:05 AM, and 4:05 PM in the Mac's local timezone; movies become available after processing finishes. Missing capture periods are skipped.
+The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. Scheduled runs start hourly at five minutes past the hour in the Mac's local timezone; movies become available after processing finishes. Missing capture periods are skipped.
 
 Every render collects stable images before encoding. To update Today immediately, run `sstl render`, wait for completion, then reopen the movie.
 

@@ -86,16 +86,26 @@ class Tests(unittest.TestCase):
         slot.assert_not_called()
         run.assert_called_once_with('render')
 
+    def test_hourly_due_check_handles_both_dst_hours_and_missing_hour(self):
+        from sstl.timelapse import latest_render_slot
+        zone = ZoneInfo('America/Denver')
+        now = datetime(2026, 11, 1, 1, 10, tzinfo=zone, fold=1)
+        expected = datetime(2026, 11, 1, 1, 5, tzinfo=zone, fold=1)
+        self.assertEqual(latest_render_slot(now.timestamp(), zone), expected.timestamp())
+        now = datetime(2026, 3, 8, 3, 2, tzinfo=zone)
+        expected = datetime(2026, 3, 8, 1, 5, tzinfo=zone)
+        self.assertEqual(latest_render_slot(now.timestamp(), zone), expected.timestamp())
+
     def test_latest_render_slot_before_at_and_after_triggers_and_dst(self):
         from sstl.timelapse import latest_render_slot
         zone = ZoneInfo('America/Denver')
         cases = [
-            ('2026-12-03T00:04:59', '2026-12-02T16:05:00'),
+            ('2026-12-03T00:04:59', '2026-12-02T23:05:00'),
             ('2026-12-03T00:05:00', '2026-12-03T00:05:00'),
-            ('2026-12-03T08:04:59', '2026-12-03T00:05:00'),
-            ('2026-12-03T10:22:00', '2026-12-03T08:05:00'),
+            ('2026-12-03T08:04:59', '2026-12-03T07:05:00'),
+            ('2026-12-03T10:22:00', '2026-12-03T10:05:00'),
             ('2026-12-03T16:05:00', '2026-12-03T16:05:00'),
-            ('2026-03-08T08:04:59', '2026-03-08T00:05:00'),
+            ('2026-03-08T08:04:59', '2026-03-08T07:05:00'),
             ('2026-11-01T08:05:00', '2026-11-01T08:05:00'),
         ]
         for now, expected in cases:
@@ -597,6 +607,115 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.app.encodes, 1)
         self.app.build_hour('Camera One', '2026-12-10/10-0700', frames)
         self.assertEqual(self.app.encodes, 3)
+
+    def test_hardware_options_and_cache_identity(self):
+        cfg = {**self.cfg, 'encoder': 'hevc_videotoolbox', 'video_bitrate': 24_000_000}
+        app = App(cfg)
+        self.assertEqual(app.encoder_options(3), ['-c:v', 'hevc_videotoolbox', '-allow_sw', '0', '-b:v', '24000000', '-bf', '0'])
+        self.assertNotEqual(app.profile, self.app.profile)
+        self.assertEqual(App(cfg, render_threads=6).profile, app.profile)
+        self.assertNotEqual(App({**cfg, 'video_bitrate': 12_000_000}).profile, app.profile)
+        for value in (0, -1, True, '24M'):
+            with self.assertRaises(ValueError):
+                App({**cfg, 'video_bitrate': value})
+        with self.assertRaises(ValueError):
+            App({**cfg, 'encoder': 'unknown'})
+
+    def test_legacy_conversion_is_verified_reused_and_pruned(self):
+        app = FakeApp({**self.cfg, 'encoder': 'hevc_videotoolbox'})
+        app.root.mkdir()
+        source = app.root / 'legacy.mp4'
+        source.write_text(json.dumps({'frames': 120}))
+        part = {'path': str(source), 'frames': 120, 'size': source.stat().st_size}
+        original = source.read_bytes()
+        def encode(arguments):
+            Path(arguments[-1]).write_text(json.dumps({'frames': 120}))
+        with patch.object(app, 'run_ffmpeg', side_effect=encode) as run:
+            result = app.normalize_part(part)
+            self.assertEqual(app.normalize_part(part), result)
+            run.assert_called_once()
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(app.normalize_part(result), result)
+        app.cleanup_normalized_cache()
+        self.assertTrue(Path(result['path']).is_file())
+        source.unlink()
+        app.cleanup_normalized_cache()
+        self.assertFalse(Path(result['path']).exists())
+
+    def test_failed_conversion_preserves_original_and_publication(self):
+        app = App({**self.cfg, 'encoder': 'hevc_videotoolbox'})
+        app.root.mkdir()
+        source = app.root / 'legacy.mp4'; source.write_bytes(b'original')
+        target = app.root / 'Today.mp4'; target.write_bytes(b'last good movie')
+        part = {'path': str(source), 'frames': 120, 'size': source.stat().st_size}
+        with patch.object(app, 'run_ffmpeg', side_effect=RuntimeError('hardware unavailable')):
+            with self.assertRaises(RuntimeError):
+                app.assemble([part], target, 'new content')
+        self.assertEqual(source.read_bytes(), b'original')
+        self.assertEqual(target.read_bytes(), b'last good movie')
+        self.assertFalse(list((app.root / '.work/normalized').glob('*.mp4')))
+
+    def test_bad_conversion_is_not_published(self):
+        app = FakeApp({**self.cfg, 'encoder': 'hevc_videotoolbox'})
+        app.root.mkdir()
+        source = app.root / 'legacy.mp4'; source.write_text(json.dumps({'frames': 120}))
+        part = {'path': str(source), 'frames': 120, 'size': source.stat().st_size}
+        def broken(arguments):
+            Path(arguments[-1]).write_text(json.dumps({'frames': 119}))
+        with patch.object(app, 'run_ffmpeg', side_effect=broken):
+            with self.assertRaises(RuntimeError):
+                app.normalize_part(part)
+        self.assertEqual(json.loads(source.read_text())['frames'], 120)
+        self.assertFalse(list((app.root / '.work/normalized').glob('*.mp4')))
+
+    def test_hardware_switch_preserves_fully_retired_archives(self):
+        app = App({**self.cfg, 'encoder': 'hevc_videotoolbox'})
+        day = '2026-11-01'; name = 'Camera One'
+        record = {'date': day, 'fingerprint': 'legacy day', 'outputs': {v: {'cache_retired': True} for v in ('all', 'minute', 'five-minute')}}
+        atomic_json(app.day_manifest(name, day), record)
+        for kind, period, filename in [('Weekly', '2026-10-26', 'Week of 2026-10-26.mp4'), ('Monthly', '2026-11', '2026-11.mp4')]:
+            target = app.camera_dir(name) / kind / filename
+            target.parent.mkdir(parents=True, exist_ok=True); target.write_bytes(b'archived')
+            signature = digest([kind, period, [record['fingerprint']]])
+            manifest = {'fingerprint': signature, 'size': target.stat().st_size}
+            if kind == 'Monthly':
+                manifest.update(source_fingerprint=signature, fingerprint='previous hardware encoding')
+            atomic_json(target.with_name('.' + target.name + '.manifest.json'), manifest)
+        with patch.object(app, 'assemble') as assemble:
+            app.rollups(name, '2026-12-10')
+            assemble.assert_not_called()
+
+    def test_software_cache_does_not_require_conversion(self):
+        part = {'path': 'not accessed'}
+        self.assertIs(self.app.normalize_part(part), part)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'VideoToolbox requires macOS')
+    def test_real_hardware_conversion_and_joining(self):
+        if shutil.which(self.cfg['ffmpeg']) is None:
+            self.skipTest('FFmpeg unavailable')
+        self.cfg.update(width=1280, height=720)
+        self.cfg['cameras'] = {'Camera One': 'Camera One - HD'}
+        app = App(self.cfg); app.now = lambda: self.clock
+        jpeg = Path(self.temp.name) / 'fixture.jpg'
+        subprocess.run([self.cfg['ffmpeg'], '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=blue:s=1280x720', '-frames:v', '1', str(jpeg)], check=True)
+        self.image(content=jpeg.read_bytes())
+        app.collect()
+        frames = app.raw_days('Camera One')['2026-12-10'] * 65
+        software = app.root / 'software.mp4'; app.encode(frames, software)
+        hardware = App({**self.cfg, 'encoder': 'hevc_videotoolbox', 'video_bitrate': 24_000_000})
+        hardware.now = lambda: self.clock
+        native = app.root / 'hardware.mp4'; hardware.encode(frames[:3], native)
+        parts = [{'path': str(software), 'frames': 65, 'size': software.stat().st_size},
+                 {'path': str(native), 'frames': 3, 'size': native.stat().st_size, 'encoding': hardware.encoding}]
+        output = app.root / 'mixed.mp4'
+        result = hardware.assemble(parts, output, 'mixed test')
+        hardware.verify(output, 68, full=True)
+        self.assertEqual(result['frames'], 68)
+        self.assertEqual(result['encoding'], hardware.encoding)
+        with patch.object(hardware, 'run_ffmpeg') as ffmpeg:
+            self.assertEqual(hardware.assemble(parts, output, 'mixed test'), result)
+            ffmpeg.assert_not_called()
+        self.assertTrue(software.is_file())
 
     def test_real_ffmpeg_encode_concat_and_bad_image(self):
         if shutil.which(self.cfg['ffmpeg']) is None:

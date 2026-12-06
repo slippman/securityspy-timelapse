@@ -32,9 +32,9 @@ def build_parser():
             command.add_argument("--if-due", action="store_true", help="Render only if no successful render has finished since the latest scheduled time; used by LaunchAgents.")
             speed = command.add_mutually_exclusive_group()
             speed.add_argument("--threads", type=positive_int, default=None,
-                               help="Use this many encoder workers for this run only; keep the configured default otherwise.")
+                               help="Use this many software encoder workers for this run only; keep the configured default otherwise.")
             speed.add_argument("--fast", dest="threads", action="store_const", const=4,
-                               help="Use four encoder workers for this run only, without changing compression settings.")
+                               help="Use four software encoder workers for this run only, without changing compression settings.")
     management = commands.add_parser("manage", help="Control scheduled jobs and installation.", description="Install, enable, disable, inspect, or relocate the scheduled jobs.")
     manage.add_arguments(management)
     management.set_defaults(management_parser=management)

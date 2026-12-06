@@ -59,14 +59,16 @@ Each source camera folder must contain `YYYY-MM-DD` directories. JPEG names must
 
 | Setting | Example value | Description |
 | --- | --- | --- |
-| `ffmpeg` | `ffmpeg` | FFmpeg executable with `libx265`. Set an absolute executable path before scheduling; LaunchAgents do not use your interactive shell's PATH. |
+| `ffmpeg` | `ffmpeg` | FFmpeg executable with the selected H.265 encoder. Set an absolute executable path before scheduling; LaunchAgents do not use your interactive shell's PATH. |
 | `fps` | `30` | Movie playback frame rate, independent of JPEG capture interval. |
 | `width`, `height` | `2688`, `1520` | Required dimensions of all input JPEGs in this configuration. Mismatches stop encoding and preserve sources. |
-| `crf` | `24` | H.265 quality setting; lower values generally increase quality and file size. |
+| `encoder` | `libx265` | `libx265` for software H.265, or `hevc_videotoolbox` for the Mac hardware encoder. |
+| `video_bitrate` | `24000000` | Hardware bitrate in bits/sec (24 Mbps). Software encoding ignores this value. |
+| `crf` | `24` | Software H.265 quality setting; lower values generally increase quality and file size. |
 | `preset` | `medium` | x265 encoding preset. |
 | `threads` | `2` | x265 worker-pool setting. Verification decoding separately uses two threads. |
 | `source_retention_hours` | `48` | Minimum age of the newest capture in a completed day before source cleanup. |
-| `render_budget_seconds` | `14400` | Four-hour processing budget divided equally between configured cameras, allowing for eight hours of new captures. A camera's remaining budget limits each FFmpeg invocation. |
+| `render_budget_seconds` | `14400` | Four-hour processing budget divided equally between configured cameras, allowing for catch-up runs and encoder changes. A camera's remaining budget limits each FFmpeg invocation. |
 | `launchagent_label_prefix` | `local.sstl` | Prefix for the `.collect` and `.render` LaunchAgent labels. |
 
 Keep encoding settings consistent with existing caches. Changing resolution, playback rate, encoding settings, timezone, or camera mappings requires a deliberate migration or rebuild; changing the configuration alone does not migrate existing archives. The older `source_retention_days` setting remains a fallback when `source_retention_hours` is absent.
@@ -84,11 +86,11 @@ sstl manage status
 | Job | Schedule | Default label |
 | --- | --- | --- |
 | Collection | Every two minutes: :00, :02, …, :58 | `local.sstl.collect` |
-| Rendering | 12:05 AM, 8:05 AM, 4:05 PM local time | `local.sstl.render` |
+| Rendering | Hourly, five minutes past the hour | `local.sstl.render` |
 
 Agent definitions are in `~/Library/LaunchAgents`. Jobs use the project `.venv/bin/sstl` directly, with Standard process type and Nice 10. The shell does not need to activate an environment for scheduled jobs. If macOS requests access to a removable volume, grant it to the process running the job.
 
-Rendering runs every eight hours in the Mac's local timezone; the configuration timezone controls capture dates and movie grouping, not LaunchAgent calendar triggers. Collection still runs every two minutes. Run `sstl render` for an on-demand update between scheduled runs. Cameras process sequentially in configuration order. Each movie is replaced when it is ready, so one camera may show a newer update time while another is still building. The overall successful-render timestamp changes only after a run finishes without reported problems.
+Rendering runs hourly at five minutes past the hour in the Mac's local timezone; the configuration timezone controls capture dates and movie grouping, not LaunchAgent calendar triggers. Collection still runs every two minutes. Run `sstl render` for an on-demand update between scheduled runs. Cameras process sequentially in configuration order. Each movie is replaced when it is ready, so one camera may show a newer update time while another is still building. The overall successful-render timestamp changes only after a run finishes without reported problems.
 
 To pause scheduling:
 
@@ -203,3 +205,9 @@ Use the previous absolute output path. The command rewrites stored paths in mani
 If the project directory moves, recreate its `.venv` at the new location before reinstalling jobs; installed command launchers can contain absolute paths to the previous environment. Remove obsolete LaunchAgent definitions only after unloading their old labels.
 
 For an in-place code upgrade, disable jobs, update the checkout, run `uv sync --locked`, reinstall job definitions, test manually, and re-enable scheduling. Keep local `config.json` and recovery data; do not replace them with the example configuration.
+
+## Changing encoders
+
+Hardware H.265 uses `encoder: hevc_videotoolbox` and `video_bitrate: 24000000`. Software quality, preset and worker settings do not control hardware encoding. There is no automatic software fallback.
+
+The first run rebuilds retained image sections and converts older cached video sections when needed for assembly. Each conversion is fully decoded and frame-count checked before use. Verified copies under `.work/normalized` are reused; they are removed after their source cache disappears or changes. Existing published movies remain in place until replacements pass validation. Finished archives whose source caches have already been retired are preserved in their original encoding.

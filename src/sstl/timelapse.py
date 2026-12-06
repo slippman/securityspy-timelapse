@@ -23,7 +23,7 @@ from .status_output import Terminal, duration, size_text
 PROJECT = Path(__file__).resolve().parents[2]
 VARIANTS = {'all': 0, 'minute': 60, 'five-minute': 300}
 LABEL_PREFIX = 'local.sstl'
-RENDER_HOURS = (0, 8, 16)
+RENDER_HOURS = tuple(range(24))
 
 
 def latest_render_slot(timestamp, zone=None):
@@ -33,9 +33,11 @@ def latest_render_slot(timestamp, zone=None):
             zone = ZoneInfo.from_file(stream)
     local = datetime.fromtimestamp(timestamp, zone)
     slots = [datetime.combine(local.date() - timedelta(days=day),
-                              datetime.min.time(), zone).replace(hour=hour, minute=5)
-             for day in (0, 1) for hour in RENDER_HOURS]
-    return max(slot.timestamp() for slot in slots if slot.timestamp() <= timestamp)
+                              datetime.min.time(), zone).replace(hour=hour, minute=5, fold=fold)
+             for day in (0, 1) for hour in RENDER_HOURS for fold in (0, 1)]
+    return max(slot.timestamp() for slot in slots
+               if slot.timestamp() <= timestamp
+               and datetime.fromtimestamp(slot.timestamp(), zone).replace(tzinfo=None) == slot.replace(tzinfo=None))
 
 
 def read_json(path, default=None):
@@ -112,6 +114,12 @@ def choose_frames(frames, interval):
 class App:
     def __init__(self, config, config_path=None, dry_run=False, render_threads=None):
         self.cfg = config
+        self.encoder = config.get('encoder', 'libx265')
+        if self.encoder not in ('libx265', 'hevc_videotoolbox'):
+            raise ValueError('encoder must be libx265 or hevc_videotoolbox.')
+        self.video_bitrate = config.get('video_bitrate', 24_000_000)
+        if not isinstance(self.video_bitrate, int) or isinstance(self.video_bitrate, bool) or self.video_bitrate < 1:
+            raise ValueError('video_bitrate must be a positive integer in bits per second.')
         self.render_threads = config['threads'] if render_threads is None else render_threads
         if not isinstance(self.render_threads, int) or self.render_threads < 1:
             raise ValueError('Encoder worker count must be a positive integer.')
@@ -133,6 +141,10 @@ class App:
         # Runtime worker overrides are not part of cache identity: they change
         # execution capacity, not the requested movie contents or quality.
         self.profile = {key: config[key] for key in ('fps', 'crf', 'preset', 'threads', 'width', 'height')}
+        if self.encoder == 'hevc_videotoolbox':
+            self.profile = {key: config[key] for key in ('fps', 'width', 'height')}
+            self.profile.update(encoder=self.encoder, video_bitrate=self.video_bitrate, bframes=0)
+        self.encoding = digest(self.profile)
 
     def mounted(self):
         volume = Path(self.cfg['volume_path'])
@@ -339,6 +351,70 @@ class App:
                     return int.from_bytes(data[3:5], 'big'), int.from_bytes(data[1:3], 'big')
                 stream.seek(length, 1)
 
+    def encoder_options(self, frame_count):
+        if self.encoder == 'hevc_videotoolbox':
+            # Fail rather than silently falling back to an expensive software encode.
+            # A consistent no-B-frame stream keeps independent sections joinable.
+            return ['-c:v', self.encoder, '-allow_sw', '0', '-b:v', str(self.video_bitrate), '-bf', '0']
+        return ['-c:v', 'libx265', '-preset', self.cfg['preset'], '-crf', str(self.cfg['crf']),
+                '-x265-params', f"pools={self.render_threads}:frame-threads=1:log-level=error:level-idc=5.1"
+                + (':bframes=0' if frame_count < 64 else '')]
+
+    def normalize_part(self, part):
+        """Convert an incompatible cached movie once before joining it with new sections."""
+        if part.get('encoding') == self.encoding or (self.encoder == 'libx265' and 'encoding' not in part):
+            return part
+        source = Path(part['path'])
+        if source.is_symlink() or not source.resolve().is_relative_to(self.root.resolve()):
+            raise RuntimeError('Refusing to convert a cached movie outside the output folder.')
+        stat = source.stat()
+        if stat.st_size != part['size']:
+            raise RuntimeError('Cached movie changed before conversion: ' + str(source))
+        identity = {'source': str(source), 'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns,
+                    'frames': part['frames'], 'encoding': self.encoding}
+        cache = self.root / '.work' / 'normalized'
+        target = cache / (digest(identity) + '.mp4')
+        manifest = target.with_suffix('.json')
+        saved = read_json(manifest, {})
+        if saved.get('identity') == identity and target.is_file() and not target.is_symlink() and target.stat().st_size == saved.get('size'):
+            return saved
+        started = time.monotonic()
+        self.say('Converting legacy cached movie ' + str(source.relative_to(self.root)) + ' for ' + self.encoder + ' encoding.')
+        with self.staging(cache) as temp:
+            output = temp / 'movie.mp4'
+            self.run_ffmpeg(['-v', 'error', '-xerror', '-threads', '2', '-i', str(source),
+                '-map', '0:v:0', '-an', '-fps_mode', 'passthrough', *self.encoder_options(part['frames']),
+                '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1', '-movflags', '+faststart', str(output)])
+            self.verify(output, part['frames'], full=True)
+            if source.stat().st_size != stat.st_size or source.stat().st_mtime_ns != stat.st_mtime_ns:
+                raise RuntimeError('Cached movie changed during conversion; original movie preserved.')
+            os.replace(output, target)
+        result = {'identity': identity, 'path': str(target), 'size': target.stat().st_size,
+                  'frames': part['frames'], 'encoding': self.encoding}
+        atomic_json(manifest, result)
+        self.say(f'Converted legacy cached movie in {time.monotonic() - started:.1f} seconds; original preserved.')
+        return result
+
+    def cleanup_normalized_cache(self):
+        cache = self.root / '.work' / 'normalized'
+        for manifest in cache.glob('*.json'):
+            if manifest.is_symlink():
+                continue
+            record = read_json(manifest, {})
+            original = record.get('identity', {})
+            source = Path(original.get('source', ''))
+            valid = source.is_file() and not source.is_symlink()
+            if valid:
+                stat = source.stat()
+                valid = (stat.st_size == original.get('size') and stat.st_mtime_ns == original.get('mtime_ns')
+                         and original.get('encoding') == self.encoding)
+            if not valid:
+                target = manifest.with_suffix('.mp4')
+                if not target.is_symlink():
+                    target.unlink(missing_ok=True)
+                manifest.unlink()
+                self.say('Removed obsolete hardware-conversion cache ' + target.name + '.')
+
     def encode(self, frames, destination):
         for item in frames:
             dimensions = self.jpeg_dimensions(self.root / item['path'])
@@ -350,14 +426,9 @@ class App:
             for index, item in enumerate(frames):
                 (temp / f'{index:06d}.jpg').symlink_to(self.root / item['path'])
             output = temp / 'movie.mp4'
-            # A fixed resolution check prevents silently mixing camera-resolution changes.
-            # Short x265 sections disable frame reordering to avoid an observed
-            # intermittent MP4 muxer failure; full hourly sections retain B-frames.
             self.run_ffmpeg(['-v', 'error', '-xerror', '-threads', '2', '-framerate', str(self.cfg['fps']),
                 '-i', str(temp / '%06d.jpg'), '-frames:v', str(len(frames)), '-an',
-                '-fps_mode', 'passthrough', '-c:v', 'libx265', '-preset', self.cfg['preset'],
-                '-crf', str(self.cfg['crf']), '-x265-params',
-                f"pools={self.render_threads}:frame-threads=1:log-level=error:level-idc=5.1" + (":bframes=0" if len(frames) < 64 else ""),
+                '-fps_mode', 'passthrough', *self.encoder_options(len(frames)),
                 '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1', '-movflags', '+faststart', str(output)])
             self.verify(output, len(frames), full=True)
             action = 'Updated' if destination.exists() else 'Created'
@@ -398,7 +469,7 @@ class App:
                     self.encode(selected, target)
                     atomic_json(section_manifest, {'fingerprint': section_signature, 'size': target.stat().st_size,
                                                    'frames': len(selected), 'path': str(target)})
-                outputs[variant] = {'path': str(target), 'frames': len(selected), 'size': target.stat().st_size}
+                outputs[variant] = {'path': str(target), 'frames': len(selected), 'size': target.stat().st_size, 'encoding': self.encoding}
         except RuntimeError:
             bad = self.quarantine_bad(frames)
             if bad:
@@ -411,6 +482,9 @@ class App:
         return result
 
     def assemble(self, parts, destination, fingerprint):
+        source_fingerprint = fingerprint
+        if self.encoder == 'hevc_videotoolbox':
+            fingerprint = digest([fingerprint, self.encoding])
         manifest_path = destination.with_name('.' + destination.name + '.manifest.json')
         previous = read_json(manifest_path, {})
         expected = sum(p['frames'] for p in parts)
@@ -419,6 +493,7 @@ class App:
         if destination.is_file() and previous.get('fingerprint') == fingerprint and previous.get('size') == destination.stat().st_size:
             return previous
         started = time.monotonic()
+        parts = [self.normalize_part(part) for part in parts]
         with self.staging(destination.parent) as temp:
             listing = temp / 'inputs.txt'
             listing.write_text(''.join("file '" + str(Path(p['path']).resolve()).replace("'", "'\\''") + "'\n" for p in parts))
@@ -428,7 +503,8 @@ class App:
             self.verify(output, expected)
             action = 'Updated' if destination.exists() else 'Created'
             os.replace(output, destination)
-        result = {'fingerprint': fingerprint, 'frames': expected, 'size': destination.stat().st_size,
+        result = {'fingerprint': fingerprint, 'source_fingerprint': source_fingerprint,
+                  'encoding': self.encoding, 'frames': expected, 'size': destination.stat().st_size,
                   'path': str(destination), 'updated': self.now(),
                   'assembly_seconds': time.monotonic() - started}
         atomic_json(manifest_path, result)
@@ -525,7 +601,7 @@ class App:
                 target = self.camera_dir(name) / preview if period == present else self.camera_dir(name) / kind / ((('Week of ' + period) if kind == 'Weekly' else period) + '.mp4')
                 if any(record['outputs'][variant].get('cache_retired') for record in records):
                     saved = read_json(target.with_name('.' + target.name + '.manifest.json'), {})
-                    if not target.is_file() or saved.get('fingerprint') != signature or saved.get('size') != target.stat().st_size:
+                    if not target.is_file() or saved.get('source_fingerprint', saved.get('fingerprint')) != signature or saved.get('size') != target.stat().st_size:
                         raise RuntimeError('Archived movie is missing or changed after cache retirement: ' + str(target))
                     continue
                 self.assemble([record['outputs'][variant] for record in records], target, signature)
@@ -621,7 +697,7 @@ class App:
                 saved = read_json(target.with_name('.' + target.name + '.manifest.json'), {})
                 signature = digest([kind, period, [record['fingerprint'] for _, record in group]])
                 expected = sum(record['outputs'][variant]['frames'] for _, record in group)
-                if not target.is_file() or saved.get('fingerprint') != signature or saved.get('size') != target.stat().st_size:
+                if not target.is_file() or saved.get('source_fingerprint', saved.get('fingerprint')) != signature or saved.get('size') != target.stat().st_size:
                     raise RuntimeError('Kept sampled caches: archived movie is missing or changed: ' + str(target))
                 self.verify(target, expected, full=True)
                 removed = 0
@@ -660,7 +736,10 @@ class App:
                 self.say('Removed interrupted temporary build ' + str(path.relative_to(self.root)) + '; source images preserved.')
 
     def render(self):
-        self.say(f'Render encoder workers: {self.render_threads}; configured default: {self.cfg["threads"]}.')
+        if self.encoder == 'hevc_videotoolbox':
+            self.say(f'Render encoder: hardware H.265 at {self.video_bitrate / 1e6:g} Mbps; software worker overrides do not apply.')
+        else:
+            self.say(f'Render encoder workers: {self.render_threads}; configured default: {self.cfg["threads"]}.')
         # Collect once at the start, not per camera, so the preceding hour's
         # stable final captures are available before either camera is encoded.
         if self.dry_run:
@@ -718,11 +797,16 @@ class App:
                 atomic_json(timings_path, timings)
                 self.say(f'{name} render finished in {finished - camera_started:.1f} seconds' + (' successfully.' if succeeded else ' with reported problems.'))
 
+        if not self.dry_run:
+            self.cleanup_normalized_cache()
+
     def status(self, agents=None):
         terminal = Terminal()
         print(terminal.paint('SECURITYSPY  /  TIME-LAPSE', 'title'))
         print(terminal.paint(local_time_text(self.now(), self.zone), 'muted'))
-        print('Builds start every eight hours at 12:05 AM, 8:05 AM, and 4:05 PM local time.')
+        print('Builds start hourly at five minutes past the hour, local time.')
+        if self.encoder == 'hevc_videotoolbox':
+            print(terminal.paint(f'Encoder: Hardware H.265 · {self.video_bitrate / 1e6:g} Mbps', 'muted'))
         terminal.heading('Jobs')
         for command in ('collect', 'render'):
             state = read_json(self.state / (command + '-status.json'), {})
