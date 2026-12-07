@@ -86,27 +86,27 @@ class Tests(unittest.TestCase):
         slot.assert_not_called()
         run.assert_called_once_with('render')
 
-    def test_hourly_due_check_handles_both_dst_hours_and_missing_hour(self):
+    def test_daily_due_check_is_stable_across_dst_changes(self):
         from sstl.timelapse import latest_render_slot
         zone = ZoneInfo('America/Denver')
         now = datetime(2026, 11, 1, 1, 10, tzinfo=zone, fold=1)
-        expected = datetime(2026, 11, 1, 1, 5, tzinfo=zone, fold=1)
+        expected = datetime(2026, 11, 1, 0, 5, tzinfo=zone)
         self.assertEqual(latest_render_slot(now.timestamp(), zone), expected.timestamp())
         now = datetime(2026, 3, 8, 3, 2, tzinfo=zone)
-        expected = datetime(2026, 3, 8, 1, 5, tzinfo=zone)
+        expected = datetime(2026, 3, 8, 0, 5, tzinfo=zone)
         self.assertEqual(latest_render_slot(now.timestamp(), zone), expected.timestamp())
 
     def test_latest_render_slot_before_at_and_after_triggers_and_dst(self):
         from sstl.timelapse import latest_render_slot
         zone = ZoneInfo('America/Denver')
         cases = [
-            ('2026-12-03T00:04:59', '2026-12-02T23:05:00'),
+            ('2026-12-03T00:04:59', '2026-12-02T00:05:00'),
             ('2026-12-03T00:05:00', '2026-12-03T00:05:00'),
-            ('2026-12-03T08:04:59', '2026-12-03T07:05:00'),
-            ('2026-12-03T10:22:00', '2026-12-03T10:05:00'),
-            ('2026-12-03T16:05:00', '2026-12-03T16:05:00'),
-            ('2026-03-08T08:04:59', '2026-03-08T07:05:00'),
-            ('2026-11-01T08:05:00', '2026-11-01T08:05:00'),
+            ('2026-12-03T08:04:59', '2026-12-03T00:05:00'),
+            ('2026-12-03T10:22:00', '2026-12-03T00:05:00'),
+            ('2026-12-03T16:05:00', '2026-12-03T00:05:00'),
+            ('2026-03-08T08:04:59', '2026-03-08T00:05:00'),
+            ('2026-11-01T08:05:00', '2026-11-01T00:05:00'),
         ]
         for now, expected in cases:
             with self.subTest(now=now):

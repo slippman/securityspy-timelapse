@@ -86,11 +86,11 @@ sstl manage status
 | Job | Schedule | Default label |
 | --- | --- | --- |
 | Collection | Every two minutes: :00, :02, …, :58 | `local.sstl.collect` |
-| Rendering | Hourly, five minutes past the hour | `local.sstl.render` |
+| Rendering | Daily at 12:05 AM local time | `local.sstl.render` |
 
 Agent definitions are in `~/Library/LaunchAgents`. Jobs use the project `.venv/bin/sstl` directly, with Standard process type and Nice 10. The shell does not need to activate an environment for scheduled jobs. If macOS requests access to a removable volume, grant it to the process running the job.
 
-Rendering runs hourly at five minutes past the hour in the Mac's local timezone; the configuration timezone controls capture dates and movie grouping, not LaunchAgent calendar triggers. Collection still runs every two minutes. Run `sstl render` for an on-demand update between scheduled runs. Cameras process sequentially in configuration order. Each movie is replaced when it is ready, so one camera may show a newer update time while another is still building. The overall successful-render timestamp changes only after a run finishes without reported problems.
+Rendering runs daily at 12:05 AM in the Mac's local timezone; the configuration timezone controls capture dates and movie grouping, not LaunchAgent calendar triggers. Collection still runs every two minutes. Run `sstl render` for an on-demand update between scheduled runs. Cameras process sequentially in configuration order. Each movie is replaced when it is ready, so one camera may show a newer update time while another is still building. The overall successful-render timestamp changes only after a run finishes without reported problems.
 
 To pause scheduling:
 

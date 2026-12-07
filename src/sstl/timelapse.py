@@ -23,7 +23,7 @@ from .status_output import Terminal, duration, size_text
 PROJECT = Path(__file__).resolve().parents[2]
 VARIANTS = {'all': 0, 'minute': 60, 'five-minute': 300}
 LABEL_PREFIX = 'local.sstl'
-RENDER_HOURS = tuple(range(24))
+RENDER_HOURS = (0,)
 
 
 def latest_render_slot(timestamp, zone=None):
@@ -825,7 +825,7 @@ class App:
         terminal = Terminal()
         print(terminal.paint('SECURITYSPY  /  TIME-LAPSE', 'title'))
         print(terminal.paint(local_time_text(self.now(), self.zone), 'muted'))
-        print('Builds start hourly at five minutes past the hour, local time.')
+        print('Builds start daily at 12:05 AM local time. Run sstl render for an on-demand update.')
         if self.encoder == 'hevc_videotoolbox':
             print(terminal.paint(f'Encoder: Hardware H.265 · {self.video_bitrate / 1e6:g} Mbps', 'muted'))
         terminal.heading('Jobs')
