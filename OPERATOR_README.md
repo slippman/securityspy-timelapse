@@ -2,11 +2,13 @@
 
 This guide covers configuration, scheduled operation, storage management, and recovery. Commands assume the project environment is active and the current directory is the project folder. Alternatively, prefix commands with `uv run --locked`.
 
-## Update Today now
+## Update Today now (manual only)
 
 ```sh
 sstl render
 ```
+
+The scheduled 12:05 AM build updates Yesterday, Week and Month and skips current-day images. `Today.mp4` is created only by manual renders and remains unchanged until the next manual render. Manual runs also update Yesterday, Week and Month.
 
 Wait for the render to finish, then reopen `Today.mp4` in the appropriate camera folder under `output_root`. Rendering first collects the latest stable JPEGs, including the final captures from the previous hour. If collection is already running, the render waits up to two minutes to acquire its lock and then performs a fresh collection pass. A timeout stops the render and reports an error. If another render already holds the job lock, the new invocation is skipped. Wait for that job to finish before retrying.
 
@@ -109,7 +111,8 @@ To apply changed job definitions, disable jobs, run `manage install`, and enable
 ├── README.md
 ├── timelapse.log
 ├── Camera One/
-│   ├── Today.mp4
+│   ├── Yesterday.mp4
+│   ├── Today.mp4 (manual only)
 │   ├── This Week.mp4
 │   ├── This Month.mp4
 │   ├── Daily/YYYY-MM-DD.mp4
@@ -127,11 +130,12 @@ Camera folders follow the names in your configuration. Hidden `.work` holds hour
 
 | Movie | Sampling | When archived |
 | --- | --- | --- |
-| Today / Daily | Every available capture; normally one per five seconds | After the day ends. |
+| Yesterday / Daily | Every available capture from the previous calendar day; normally one per five seconds | Daily archives are finalized after the day ends. |
+| Today | Every available capture today | Manual snapshot only; not updated by scheduled jobs. |
 | This Week / Weekly | First available capture per minute; weeks start Monday | After the week ends. |
 | This Month / Monthly | First available capture per five minutes | After the month ends. |
 
-Archives are created during the next successful render after the period ends. Preview filenames stay the same across updates. If no captures exist for a new day, week, or month, the previous preview stays available; check its update age and the timestamps visible in the images. Missing capture intervals are omitted, not filled with repeated frames.
+Archives are created during the next successful render after the period ends. Preview filenames stay the same across updates. Status shows the capture date for Yesterday and Today. If yesterday has no captures, Yesterday stays on its previous capture date. Today remains a snapshot from its last manual render and may show an older date. If no captures exist for a new day, week, or month, the previous preview stays available; check its update age and the timestamps visible in the images. Missing capture intervals are omitted, not filled with repeated frames.
 
 JPEGs are encoded into reusable video sections. Assembly joins those sections without recompressing them. Output movies use H.265 in an MP4 container, at the configured playback frame rate, with no audio. Timestamp text already present in JPEGs is preserved; no timestamp overlay is added.
 

@@ -29,7 +29,7 @@ def build_parser():
         if name != "status":
             command.add_argument("--dry-run", action="store_true", help="Preview the work without changing files.")
         if name == "render":
-            command.add_argument("--if-due", action="store_true", help="Render only if no successful render has finished since the latest scheduled time; used by LaunchAgents.")
+            command.add_argument("--if-due", action="store_true", help="Scheduled mode: update Yesterday, Week and Month only when due; used by LaunchAgents.")
             speed = command.add_mutually_exclusive_group()
             speed.add_argument("--threads", type=positive_int, default=None,
                                help="Use this many software encoder workers for this run only; keep the configured default otherwise.")

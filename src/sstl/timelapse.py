@@ -130,6 +130,7 @@ class App:
         self.zone = ZoneInfo(config.get('timezone', 'UTC'))
         self.now = time.time
         self.dry_run = dry_run
+        self.include_today = True
         self.errors = []
         self.render_deadline = None
         self.log = logging.getLogger('timelapse.' + str(id(self)))
@@ -599,13 +600,22 @@ class App:
         manifests = []
         for path in sorted((self.work(name) / 'days').glob('*/manifest.json')):
             record = read_json(path)
+            if record and not self.include_today and record['date'] >= today:
+                continue
             if not record or len(record.get('outputs', {})) != 3 or not all(x and (x.get('cache_retired') or (Path(x['path']).is_file() and Path(x['path']).stat().st_size == x['size'])) for x in record['outputs'].values()):
                 raise RuntimeError('A saved daily assembly is missing or changed: ' + str(path) + '; previews preserved until repaired.')
             manifests.append(record)
         daily = {record['date']: record for record in manifests}
-        if today in daily:
-            record = daily[today]
-            self.assemble([record['outputs']['all']], self.camera_dir(name) / 'Today.mp4', digest(['today', today, record['fingerprint']]))
+        yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+        for day, movie, enabled in [(yesterday, 'Yesterday.mp4', True), (today, 'Today.mp4', self.include_today)]:
+            if enabled and day in daily:
+                record = daily[day]
+                path = self.camera_dir(name) / movie
+                preview = self.assemble([record['outputs']['all']], path, digest([movie, day, record['fingerprint']]))
+                if preview and preview.get('capture_date') != day:
+                    atomic_json(path.with_name('.' + path.name + '.manifest.json'), {**preview, 'capture_date': day})
+            elif enabled and movie == 'Yesterday.mp4':
+                self.say(f'No captures for {yesterday} on {name}; Yesterday preview left unchanged.')
         weekly, monthly = {}, {}
         for record in manifests:
             day = date.fromisoformat(record['date'])
@@ -791,6 +801,9 @@ class App:
                 days = {}
                 failed = True
             for day, frames in days.items():
+                if not self.include_today and day >= today:
+                    self.say(f'Skipped {name} {day}: current-day movies are built only by manual renders.')
+                    continue
                 if self.dry_run:
                     self.say(f'Would render {name} {day} from {len(frames)} images at all three sampling rates.')
                     continue
@@ -825,7 +838,7 @@ class App:
         terminal = Terminal()
         print(terminal.paint('SECURITYSPY  /  TIME-LAPSE', 'title'))
         print(terminal.paint(local_time_text(self.now(), self.zone), 'muted'))
-        print('Builds start daily at 12:05 AM local time. Run sstl render for an on-demand update.')
+        print('Daily at 12:05 AM: Yesterday, Week and Month. Run sstl render to also update Today.')
         if self.encoder == 'hevc_videotoolbox':
             print(terminal.paint(f'Encoder: Hardware H.265 · {self.video_bitrate / 1e6:g} Mbps', 'muted'))
         terminal.heading('Jobs')
@@ -880,10 +893,10 @@ class App:
             if timing.get('successful') is False and not timing.get('running'):
                 print(terminal.paint('  Last camera attempt failed after ' + duration(timing['duration_seconds']), 'warning'))
             rows = []
-            for movie in ('Today.mp4', 'This Week.mp4', 'This Month.mp4'):
+            for movie in ('Yesterday.mp4', 'Today.mp4', 'This Week.mp4', 'This Month.mp4'):
                 path = self.camera_dir(name) / movie
                 if not path.is_file():
-                    rows.append((movie, 'Not available yet', '—', '—'))
+                    rows.append((movie, '—', 'Manual only' if movie == 'Today.mp4' else 'Not available yet', '—', '—'))
                     continue
                 stat = path.stat()
                 age = duration(self.now() - stat.st_mtime) + ' ago'
@@ -898,8 +911,11 @@ class App:
                             elapsed = entry[1]
                     except ValueError:
                         pass
-                rows.append((movie, age, size_text(stat.st_size), duration(elapsed)))
-            terminal.table(('Movie', 'Updated', 'Size', 'Assembly'), rows)
+                capture_date = metadata.get('capture_date')
+                captured = datetime.strptime(capture_date, '%Y-%m-%d') if capture_date else None
+                label = f'{captured:%b} {captured.day}' if captured else '—'
+                rows.append((movie, label, age, size_text(stat.st_size), duration(elapsed)))
+            terminal.table(('Movie', 'Captures', 'Updated', 'Size', 'Assembly'), rows)
         print(terminal.paint('\nAssembly includes joining and checking the movie. Full run time includes image encoding.', 'muted'))
         if self.root.is_dir():
             print('Free space: ' + terminal.paint(size_text(shutil.disk_usage(self.root).free), 'good'))
@@ -907,6 +923,8 @@ class App:
         print(terminal.paint('Finished movies are kept until you delete them.', 'muted'))
 
     def execute(self, command, if_due=False):
+        if command == 'render':
+            self.include_today = not if_due
         if command == 'status':
             self.status()
             return 0

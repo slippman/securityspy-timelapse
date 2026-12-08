@@ -113,6 +113,52 @@ class Tests(unittest.TestCase):
                 timestamp = lambda value: datetime.fromisoformat(value).replace(tzinfo=zone).timestamp()
                 self.assertEqual(latest_render_slot(timestamp(now), zone), timestamp(expected))
 
+    def test_scheduled_run_builds_yesterday_without_today(self):
+        self.image(day='2026-12-09')
+        self.image(day='2026-12-10')
+        self.assertEqual(self.app.execute('render', if_due=True), 0)
+        camera = self.app.camera_dir('Camera One')
+        self.assertTrue((camera / 'Yesterday.mp4').exists())
+        self.assertFalse((camera / 'Today.mp4').exists())
+        self.assertFalse(self.app.day_manifest('Camera One', '2026-12-10').exists())
+        yesterday = read_json(camera / '.Yesterday.mp4.manifest.json')
+        self.assertEqual(yesterday['capture_date'], '2026-12-09')
+        self.assertEqual(yesterday['frames'], 1)
+        # Week/month omit today's images on a scheduled build.
+        self.assertEqual(read_json(camera / '.This Week.mp4.manifest.json')['frames'], 1)
+
+    def test_manual_run_builds_today_and_yesterday(self):
+        self.image(day='2026-12-09')
+        self.image(day='2026-12-10')
+        self.assertEqual(self.app.execute('render'), 0)
+        camera = self.app.camera_dir('Camera One')
+        self.assertTrue((camera / 'Today.mp4').exists())
+        self.assertEqual(read_json(camera / '.Today.mp4.manifest.json')['capture_date'], '2026-12-10')
+        self.assertEqual(read_json(camera / '.Yesterday.mp4.manifest.json')['capture_date'], '2026-12-09')
+        # Nightly publishing leaves an existing manual Today snapshot alone.
+        before = (camera / 'Today.mp4').read_bytes()
+        metadata = (camera / '.Today.mp4.manifest.json').read_bytes()
+        self.app.include_today = False
+        self.app.rollups('Camera One', '2026-12-10')
+        self.assertEqual((camera / 'Today.mp4').read_bytes(), before)
+        self.assertEqual((camera / '.Today.mp4.manifest.json').read_bytes(), metadata)
+
+    def test_missing_yesterday_preserves_last_good_preview_with_capture_date(self):
+        self.image(day='2026-12-09')
+        self.app.execute('render', if_due=True)
+        camera = self.app.camera_dir('Camera One')
+        old = (camera / 'Yesterday.mp4').read_bytes()
+        self.app.rollups('Camera One', '2026-12-12')
+        self.assertEqual((camera / 'Yesterday.mp4').read_bytes(), old)
+        self.assertEqual(read_json(camera / '.Yesterday.mp4.manifest.json')['capture_date'], '2026-12-09')
+
+    def test_scheduled_render_ignores_incomplete_current_day_cache(self):
+        self.image(day='2026-12-09'); self.app.collect(); self.app.render()
+        atomic_json(self.app.day_manifest('Camera One', '2026-12-10'), {'date': '2026-12-10', 'outputs': {}})
+        self.app.include_today = False
+        self.app.rollups('Camera One', '2026-12-10')
+        self.assertTrue((self.app.camera_dir('Camera One') / 'Yesterday.mp4').exists())
+
     def image(self, name='Camera One', day='2026-12-10', hour=10, minute=0, second=0, content=b'jpeg', thumbnail=False):
         dt = datetime.fromisoformat(day).replace(hour=hour, minute=minute, second=second, tzinfo=self.app.zone)
         folder = self.source / self.cfg['cameras'][name] / day

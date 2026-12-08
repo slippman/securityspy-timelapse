@@ -32,7 +32,7 @@ sstl render
 sstl status
 ```
 
-Open the camera folders under `output_root` to find `Today.mp4`, `This Week.mp4`, and `This Month.mp4`. Collection **moves** finished JPEGs and their matching thumbnails out of the original capture folders. Rendering also removes eligible recovery files after verification; the example configuration retains source images for at least 48 hours. Review [retention](OPERATOR_README.md#retention-and-verification) before enabling automation.
+Open the camera folders under `output_root` to find `Yesterday.mp4`, `This Week.mp4`, and `This Month.mp4`. Manual renders also create `Today.mp4`. Collection **moves** finished JPEGs and their matching thumbnails out of the original capture folders. Rendering also removes eligible recovery files after verification; the example configuration retains source images for at least 48 hours. Review [retention](OPERATOR_README.md#retention-and-verification) before enabling automation.
 
 To schedule collection every two minutes and start movie builds daily at 12:05 AM local time:
 
@@ -91,7 +91,8 @@ Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into t
 
 | Movie | Frames included | Availability |
 | --- | --- | --- |
-| `Today.mp4` | All available captures today | Updated after each camera's build. |
+| `Yesterday.mp4` | All available captures from the previous calendar day | Updated by the nightly build and manual renders. |
+| `Today.mp4` | All available captures today | Created or updated only by a manual `sstl render`. |
 | `This Week.mp4` | First available capture per minute | Current week, starting Monday. |
 | `This Month.mp4` | First available capture per five minutes | Current calendar month. |
 | `Daily/YYYY-MM-DD.mp4` | All available captures that day | After the day ends. |
@@ -100,7 +101,7 @@ Keep the capture-time prefix in JPEG filenames. Existing timestamps drawn into t
 
 The example configuration produces H.265 MP4 movies at 30 fps with no audio. Cameras are processed in configuration order, so their movies can update at different times. Scheduled runs start daily at 12:05 AM in the Mac's local timezone; movies become available after processing finishes. Missing capture periods are skipped.
 
-Every render collects stable images before encoding. To update Today immediately, run `sstl render`, wait for completion, then reopen the movie.
+Every render collects stable images before encoding. The nightly run publishes Yesterday, Week and Month using captures through yesterday; it skips current-day images. To create or update Today, run `sstl render`, wait for completion, then reopen the movie. Manual runs also update Yesterday, Week and Month. A manual Today snapshot stays unchanged during later scheduled runs; status shows its capture date. If yesterday has no captures, the previous Yesterday movie is preserved with its original capture date.
 
 ## Faster on-demand rendering
 
